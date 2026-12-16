@@ -54,6 +54,23 @@ def pick_assets(assets: list[dict]) -> tuple[dict, dict]:
     return builds[v], runtimes[v]
 
 
+def find_release(tag: str) -> tuple[dict, tuple[dict, dict]]:
+    """The release with this tag; for "latest", the newest release that has a Windows CUDA 12 build (some releases,
+    such as the nightly marker, carry no programs)."""
+    if tag != "latest":
+        rel = json.loads(get(f"{API}/tags/{tag}"))
+        return rel, pick_assets(rel["assets"])
+    seen = []
+    for rel in json.loads(get(f"{API}?per_page=30")):
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        try:
+            return rel, pick_assets(rel["assets"])
+        except SystemExit:
+            seen.append(f"{rel['tag_name']} ({len(rel['assets'])} files)")
+    raise SystemExit("No recent release has a Windows CUDA 12 build: " + ", ".join(seen))
+
+
 def unzip(data: bytes, dest: Path, keep=None, strip_top: bool = False) -> None:
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for info in z.infolist():
@@ -75,9 +92,8 @@ def main() -> int:
     ap.add_argument("dest", type=Path)
     ap.add_argument("--tag", default="latest")
     a = ap.parse_args()
-    rel = json.loads(get(f"{API}/latest" if a.tag == "latest" else f"{API}/tags/{a.tag}"))
+    rel, (build, runtime) = find_release(a.tag)
     tag = rel["tag_name"]
-    build, runtime = pick_assets(rel["assets"])
     root = a.dest / "llama.cpp"
     if root.exists():
         shutil.rmtree(root)

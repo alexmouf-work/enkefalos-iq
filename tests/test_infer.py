@@ -242,7 +242,7 @@ class InferTest(unittest.TestCase):
 class WorkspaceTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="eiq-ws-"))
-        (self.root / "a.py").write_text("x = 1\ny = 2\nx = 1\n")
+        (self.root / "a.py").write_text("x = 1\ny = 2\nx = 1\n", newline="")  # the same bytes on Windows
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)

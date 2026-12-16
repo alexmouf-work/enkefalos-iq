@@ -27,6 +27,7 @@ class ServerTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        cls.httpd.RequestHandlerClass.state.infer.shutdown()  # Windows cannot delete an open database
         cls.home.cleanup()
 
     def call(self, path, body=None, headers=None):
