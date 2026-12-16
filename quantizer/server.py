@@ -11,10 +11,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import __version__, jobs, modelinfo, presets, system, tools
+from . import __version__, bundle, convsetup, jobs, modelinfo, presets, system, tools
 from .infer import api as infer_api
 
-WEB = Path(__file__).resolve().parent.parent / "web"
+WEB = bundle.ROOT / "web"
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("text/javascript", ".js")
 log = logging.getLogger("quantizer")
@@ -43,6 +43,7 @@ class State:
         self.job: jobs.Job | None = None
         self.lock = threading.Lock()
         self.last_info: dict[str, modelinfo.ModelInfo] = {}
+        self.convsetup = convsetup.Setup()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -104,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(f"Something went wrong. Details: {system.LOG_FILE}", 500)
         if path == "/api/state":
             return self._json(self._state())
+        if path == "/api/converter":
+            return self._json(self.state.convsetup.snapshot())
         if path == "/api/job":
             job = self.state.job
             return self._json({"job": job.snapshot() if job else None})
@@ -142,6 +145,13 @@ class Handler(BaseHTTPRequestHandler):
                 return infer_api.handle_post(self.state.infer, self, path, body)
             if path == "/api/inspect":
                 return self._inspect(body)
+            if path == "/api/converter/setup":
+                return self._json(self.state.convsetup.start(system.load_settings()))
+            if path == "/api/app/show":
+                # a second copy of the desktop app asks this one to come to the front
+                if bundle.on_show:
+                    bundle.on_show()
+                return self._json({"ok": True, "app": "enkefalos-iq"})
             if path == "/api/start":
                 return self._start(body)
             if path == "/api/cancel":

@@ -1,0 +1,4 @@
+# What the desktop build needs (Windows CI): pip install -r packaging/requirements-build.txt
+pyinstaller>=6.10
+pywebview>=6.0
+huggingface_hub>=0.24

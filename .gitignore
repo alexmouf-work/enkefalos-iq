@@ -9,3 +9,8 @@ venv/
 .quantizer/
 node_modules/
 test-results/
+/dist/
+/build/
+/installer/
+/test-model/
+/shots/

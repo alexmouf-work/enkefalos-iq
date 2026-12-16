@@ -16,11 +16,11 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import modelinfo, parsers, presets, progress, system, tools
+from . import bundle, modelinfo, parsers, presets, progress, system, tools
 
 log = logging.getLogger("quantizer.jobs")
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = bundle.ROOT
 DEFAULT_CALIBRATION = ROOT / "calibration" / "default.txt"
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -356,7 +356,7 @@ class Job:
         w = threading.Thread(target=watch, daemon=True)
         w.start()
         try:
-            self._exec(stage, [sys.executable, "-c", code, self.info.source, str(target)], _NullParser())
+            self._exec(stage, [bundle.python(), "-c", code, self.info.source, str(target)], _NullParser())
         finally:
             stop.set()
             w.join(2)
@@ -366,7 +366,7 @@ class Job:
         src = getattr(self, "_downloaded", None) or Path(self.info.source)
         outtype = "f16" if self.info.precision == "F16" else "bf16"
         out = self.work_dir / f"{self.info.name}-{outtype.upper()}.gguf"
-        self._exec(stage, [sys.executable, tools.converter(self.settings), str(src), "--outtype", outtype,
+        self._exec(stage, [tools.converter_python(self.settings), tools.converter(self.settings), str(src), "--outtype", outtype,
                            "--outfile", str(out)], parsers.ConvertParser())
         if self.cancelled.is_set():
             return

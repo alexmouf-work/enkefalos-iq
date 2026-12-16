@@ -4,19 +4,9 @@ import argparse
 import logging
 import threading
 import webbrowser
-from logging.handlers import RotatingFileHandler
 
-from quantizer import system
+from quantizer import launch
 from quantizer.server import serve
-
-
-def setup_logging() -> None:
-    system.SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
-    handler = RotatingFileHandler(system.LOG_FILE, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-    root = logging.getLogger("quantizer")
-    root.setLevel(logging.INFO)
-    root.addHandler(handler)
 
 
 def main() -> None:
@@ -25,7 +15,7 @@ def main() -> None:
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
     ap.add_argument("--demo", action="store_true", help=argparse.SUPPRESS)  # development only: simulated jobs
     a = ap.parse_args()
-    setup_logging()
+    launch.setup_logging()
     httpd, port = serve(a.port, demo=a.demo)
     logging.getLogger("quantizer").info("started on port %d", port)
     url = f"http://127.0.0.1:{port}/"
@@ -35,13 +25,7 @@ def main() -> None:
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        state = httpd.RequestHandlerClass.state
-        job = state.job
-        if job and job.state == "running":
-            print("Stopping the running job...")
-            job.cancel()
-            job.wait(timeout=15)
-        state.infer.shutdown()
+        launch.stop(httpd)
         print("Stopped.")
 
 

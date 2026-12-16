@@ -336,6 +336,8 @@ p { margin: 0; }
 .status { font-size: 13.5px; color: var(--t3); display: flex; align-items: center; gap: 8px; word-break: break-all; }
 .status.ok::before, .status.no::before { content: ''; width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
 .status.ok::before { background: var(--green); }
+.conv-setup { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.conv-setup .zq { margin: 0; flex: 1; min-width: 200px; }
 .status.no::before { background: var(--red); }
 
 @media (max-width: 640px) {

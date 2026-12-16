@@ -69,7 +69,7 @@ def describe() -> dict:
 
 SETTING_KEYS = (
     # Quantize
-    "llama_bin", "llama_src", "last_output", "theme",
+    "llama_bin", "llama_src", "converter_python", "last_output", "theme",
     # Infer: model and server
     "model", "models_dir", "ctx_size", "server_args", "temperature", "top_p", "thinking", "max_steps", "auto_compact",
     # Infer: what the model may use
@@ -132,11 +132,31 @@ print(p or '', end='')
 
 def pick(kind: str, start: str = "") -> str | None:
     """Show the system's folder or file dialog. Returns the path, '' when closed, None when there is none."""
+    from . import bundle
+    if bundle.window is not None:
+        return _pick_in_window(bundle.window, kind, start)
     try:
-        out = subprocess.run([sys.executable, "-c", _DIALOG, kind, start or ""], capture_output=True, text=True,
+        out = subprocess.run([bundle.python(), "-c", _DIALOG, kind, start or ""], capture_output=True, text=True,
                              timeout=600)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if out.returncode != 0:
         return None
     return out.stdout.strip()
+
+
+def _pick_in_window(window, kind: str, start: str) -> str | None:
+    """The desktop app's own dialog, in front of its window."""
+    try:
+        import webview
+        if kind == "folder":
+            got = window.create_file_dialog(webview.FileDialog.FOLDER, directory=start or "")
+        else:
+            got = window.create_file_dialog(webview.FileDialog.OPEN, directory=start or "",
+                                            file_types=("Models (*.gguf;*.safetensors)", "Text (*.txt)", "All files (*.*)"))
+    except Exception:
+        return None
+    if not got:
+        return ""
+    return str(got[0] if isinstance(got, (list, tuple)) else got)
+

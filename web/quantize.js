@@ -541,8 +541,11 @@ function renderTools(t) {
   };
   status($('binStatus'), !!t.bin, `Found: ${t.bin}`, 'Not found: llama-quantize and llama-imatrix');
   status($('srcStatus'), !!t.src, `Found: ${t.src}`, 'Not found: convert_hf_to_gguf.py (needed for safetensors and Hugging Face)');
+  const noPython = t.converter_missing === 'python';
   status($('pyStatus'), !t.converter_missing, `Python: ${t.python}`,
-    `Python is missing ${t.converter_missing}. Run: pip install -r requirements.txt in the llama.cpp source folder`);
+    noPython ? 'Converter not set up' : `Python is missing ${t.converter_missing}`);
+  // the converter's own environment: made on request (the installed app has no Python of its own)
+  $('convSetup').hidden = !((t.src && t.converter_missing) || ui.convPolling);
   const notice = $('toolsNotice');
   if (ui.demo || (t.bin && t.src && !t.converter_missing)) {
     notice.hidden = true;
@@ -554,6 +557,42 @@ function renderTools(t) {
   }
   refreshStart();
 }
+
+async function pollConverter() {
+  const btn = $('convSetupBtn');
+  const text = $('convSetupText');
+  try {
+    const c = await api('/api/converter');
+    if (c.state === 'running') {
+      btn.disabled = true;
+      btn.textContent = 'Setting up…';
+      text.textContent = c.step + (c.lines.length ? ` · ${c.lines[c.lines.length - 1]}` : '');
+      ui.convPolling = setTimeout(pollConverter, 1000);
+      return;
+    }
+    ui.convPolling = null;
+    btn.disabled = false;
+    btn.textContent = 'Set up converter';
+    if (c.state === 'failed') text.textContent = c.error;
+    if (c.state === 'done') {
+      const s = await api('/api/state');
+      renderTools(s.tools);
+    }
+  } catch (e) {
+    ui.convPolling = null;
+    btn.disabled = false;
+    text.textContent = e.message;
+  }
+}
+$('convSetupBtn').addEventListener('click', async () => {
+  $('convSetupBtn').disabled = true;
+  try {
+    await api('/api/converter/setup', {});
+  } catch (e) {
+    $('convSetupText').textContent = e.message;
+  }
+  pollConverter();
+});
 
 function openSettings() {
   $('veil').hidden = false;
@@ -595,8 +634,9 @@ $('saveSettings').addEventListener('click', async () => {
     if (s.settings.last_output) $('outDir').value = s.settings.last_output;
     renderTools(s.tools);
     renderTypes();
+    pollConverter();
     if (s.job) showRun(s.job);
   } catch (e) {
-    flash($('startErr'), 'Could not reach Enkefalos IQ. Start it again with: python app.py');
+    flash($('startErr'), 'Could not reach Enkefalos IQ. Close it and open it again.');
   }
 })();
