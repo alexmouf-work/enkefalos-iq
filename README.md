@@ -197,7 +197,7 @@ GitHub Actions builds the installer on Windows at each push to `development` (`.
 
 The installer is on the run's page, under **Artifacts**.
 
-To publish a release: open **Actions → Windows app → Run workflow**, tick **Publish this installer**, and run it. The installer goes to the public repository `enkefalos-iq-releases`, and the website's button gives the newest one. This needs the secret `RELEASES_TOKEN`: a fine-grained token that can write the contents of `enkefalos-iq-releases` only. Raise `__version__` in `quantizer/__init__.py` before each new release.
+To publish a release, push a version tag that matches `__version__`, for example `v0.1.0`. (The **Run workflow** button with **Publish this installer** works too, once the workflow file is on `main`.) The installer goes to the public repository `enkefalos-iq-releases`, and the website's button gives the newest one. This needs the secret `RELEASES_TOKEN`: a fine-grained token that can write the contents of `enkefalos-iq-releases` only. Raise `__version__` in `quantizer/__init__.py` before each new release.
 
 ## For developers
 
