@@ -376,27 +376,23 @@ a.brand { color: var(--t1); text-decoration: none; }
 :root:not(.light) .logo-stand img { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.7)); }
 .brand img { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3)); }
 .home-hero h1 { font-size: 36px; }
-.home-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.home-card {
-  display: flex; align-items: center; justify-content: center; min-height: 150px; padding: 24px;
-  color: var(--t1); text-decoration: none; font-size: 24px; font-weight: 600; letter-spacing: 0.12em;
-}
-.home-card:hover { border-color: var(--syn); background: var(--synbg); color: var(--syn); }
+/* the two things the app does: the app's tessellated button (light in dark mode), in its normal shape */
+.home-cards { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; }
+.home-go { min-width: 188px; text-decoration: none; letter-spacing: 0.12em; }
 .home-recent { display: flex; flex-direction: column; gap: 10px; }
 .list { display: flex; flex-direction: column; overflow: hidden; }
 a.zli { color: inherit; text-decoration: none; }
 a.zli:hover { background: var(--synbg); }
 a.zli:hover b { color: var(--syn); }
 @media (max-width: 640px) {
-  .home-cards { grid-template-columns: 1fr; }
-  .home-card { min-height: 110px; }
+  .home-go { flex: 1 1 100%; }
 }
 
 /* LEMMA's press: every button grows to 103 % under the pointer and shrinks to 97 % when pressed. Through `scale`,
    so a button's own transform stays. Not rows, list items, menus, segmented options or switches. `--zpress` is not
    inherited, so a row's hover never grows a button inside it. */
 @property --zpress { syntax: '<number> | none'; inherits: false; initial-value: none; }
-:where(body :is(button, [role='button'], a.zb, a.home-card, a.proj-card):not(
+:where(body :is(button, [role='button'], a.zb, a.proj-card):not(
   :disabled, [aria-disabled='true'], .zli, .side-hit, .zsegb, .zsw, .choice,
   [role^='menuitem'], [role='option'], [role='tab'], [role='switch'],
   [role='menu'] *, [role='listbox'] *, .side *
