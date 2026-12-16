@@ -73,27 +73,16 @@ jobs:
           python packaging/smoke.py "dist/Enkefalos IQ" --expect-llama @model
 
       - name: Install Inno Setup (6.7 or later)
+        # ISCC.exe carries no version number; Chocolatey reports it, and the compile fails on older versions,
+        # which do not know the script's look directives
         run: |
-          function Find-Iscc {
-            # the folder name has changed between versions ("Inno Setup 6", "Inno Setup 7"...): search for it
-            $c = @(Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)} -Filter ISCC.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object FullName)
-            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-            if ($cmd) { $c += $cmd.Source }
-            Write-Host "ISCC candidates: $($c -join '; ')"
-            $c | Where-Object { (Test-Path $_) -and ($_ -notlike "*Chocolatey\bin*") } | ForEach-Object {
-              $info = (Get-Item $_).VersionInfo
-              $text = "$($info.FileVersion) $($info.ProductVersion) $((& $_ /? 2>&1 | Select-Object -First 3) -join ' ')"
-              $m = [regex]::Match($text, '\d+\.\d+(\.\d+)?')
-              $v = if ($m.Success) { [version]$m.Value } else { [version]"0.0" }
-              Write-Host "ISCC $_ reads as $v ($text)"
-              [pscustomobject]@{ Path = $_; Version = $v }
-            } | Sort-Object Version -Descending | Select-Object -First 1
-          }
-          $found = Find-Iscc
-          if (-not $found -or $found.Version -lt [version]"6.7") { choco upgrade innosetup -y --no-progress | Out-Host; $found = Find-Iscc }
-          if (-not $found -or $found.Version -lt [version]"6.7") { throw "Inno Setup 6.7 or later is needed; found: $($found.Path) $($found.Version)" }
-          "Inno Setup $($found.Version) at $($found.Path)"
-          "ISCC=$($found.Path)" >> $env:GITHUB_ENV
+          choco upgrade innosetup -y --no-progress | Out-Host
+          choco list innosetup --exact | Out-Host
+          $iscc = Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)} -Filter ISCC.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          "ISCC at $iscc"
+          "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build the installer
         run: |
