@@ -7,14 +7,29 @@ Enkefalos IQ (Inference Quantizer) runs language models on your own computer. It
 
 The app uses [llama.cpp](https://github.com/ggml-org/llama.cpp) to do the work. Nothing leaves your computer, except the web pages and searches that the model asks for.
 
-## What you need
+## Install on Windows
+
+1. Download `Enkefalos-IQ-Setup.exe`. It is about the size of llama.cpp with its CUDA libraries.
+2. Open it. The installer is not signed yet, so Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**.
+3. Follow the installer. It installs for you only and needs no administrator rights.
+4. Open **Enkefalos IQ** from the Start menu. It opens in its own window.
+
+The installer includes llama.cpp (the build for NVIDIA cards; without an NVIDIA card, the computer's processor does the work). Infer works at once: open Settings and set your models folder.
+
+Quantize works at once on GGUF files. To convert Hugging Face models, open Settings on the Quantize page and click **Set up converter**. This needs Python 3.10 or later from python.org, and downloads about 1 GB.
+
+To remove the app, use **Settings → Apps → Installed apps** in Windows. Your chats and settings stay in `C:\Users\<you>\.enkefalos-iq`.
+
+## Run from the source
+
+### What you need
 
 - Python 3.10 or later.
 - The llama.cpp programs `llama-server`, `llama-quantize` and `llama-imatrix`.
 - For Quantize only: the llama.cpp source, for the converter `convert_hf_to_gguf.py`.
 - Git, to get the app and to clone workspaces. On Windows, install Git for Windows.
 
-## Set up on Windows 11
+### Set up on Windows 11
 
 1. Install Python 3.12 from python.org. Select "Add python.exe to PATH".
 2. Install Git for Windows. Then get Enkefalos IQ. The repository is private, so Git asks you to sign in to GitHub:
@@ -165,6 +180,22 @@ The time left is a guess at the start. It improves when each program reports its
 - File tools stay inside a workspace unless you approve a path outside it.
 - Web tools cannot reach your own computer or your local network.
 - Text from web pages, files and tool output goes to the model as data, not as your instructions. But text that a model reads can still mislead it. Keep commands set to ask in workspaces that you do not trust.
+
+## The website
+
+The folder `site/` is the website, `iq.enkefalos.co.uk`: the logo, the name and a download button. Vercel serves this folder only: in the Vercel project, set **Root Directory** to `site`. There is no build step. The button opens `/download`, and `site/vercel.json` sends that to the installer.
+
+## Build the installer
+
+GitHub Actions builds the installer on Windows at each push to `development` (`.github/workflows/windows-app.yml`):
+
+1. PyInstaller makes the app folder (`packaging/enkefalos-iq.spec`): `Enkefalos IQ.exe` and the helper `eiq-python.exe`.
+2. `packaging/fetch_llama.py` puts the newest llama.cpp Windows CUDA 12 build and its converter in the folder.
+3. `packaging/smoke.py` checks the app, and loads a tiny model in llama-server.
+4. Inno Setup makes `Enkefalos-IQ-Setup.exe` (`packaging/installer.iss`). Its pictures come from `packaging/make_installer_art.py`.
+5. The installer is installed, checked and removed again.
+
+The installer is on the run's page, under **Artifacts**.
 
 ## For developers
 

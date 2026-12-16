@@ -72,13 +72,17 @@ jobs:
           if (Test-Path test-model/tiny.gguf) { $model = @("--model", "test-model/tiny.gguf") }
           python packaging/smoke.py "dist/Enkefalos IQ" --expect-llama @model
 
-      - name: Install Inno Setup
+      - name: Install Inno Setup (6.7 or later)
         run: |
-          Invoke-WebRequest -Uri "https://jrsoftware.org/download.php/is.exe?site=1" -OutFile is.exe
-          Start-Process -FilePath .\is.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-" -Wait
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { throw "ISCC not found" }
-          (Get-Item $iscc).VersionInfo.ProductVersion
+          function Version { if (Test-Path $iscc) { [version]((Get-Item $iscc).VersionInfo.FileVersion -replace '[^0-9.].*$', '') } else { [version]"0.0" } }
+          if ((Version) -lt [version]"6.7") { choco install innosetup -y --no-progress | Out-Host }
+          if ((Version) -lt [version]"6.7") {
+            Invoke-WebRequest -Uri "https://files.jrsoftware.org/is/6/innosetup-6.7.4.exe" -OutFile is.exe
+            Start-Process -FilePath .\is.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-" -Wait
+          }
+          "Inno Setup $(Version)"
+          if ((Version) -lt [version]"6.7") { throw "Inno Setup 6.7 or later is needed" }
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build the installer

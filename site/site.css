@@ -1,0 +1,77 @@
+/* iq.enkefalos.co.uk: the app's logo, its name and one download button. The app's tokens and its tessellated
+   button (web/app.css), with the theme taken from the computer. */
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/InterVariable.woff2') format('woff2');
+}
+
+:root {
+  color-scheme: dark;
+  --page: #0e0d0c; --t1: #f8f8f7; --btn: #efe9de; --btn-ink: #17140f; --btn-hover: #f7f2e9;
+  --shadow: rgba(0, 0, 0, 0.9); --logo-drop: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.7));
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --page: #e7e5e1; --t1: #111113; --btn: #1c1b1a; --btn-ink: #ffffff; --btn-hover: #3a3835;
+    --shadow: rgba(0, 0, 0, 0.42); --logo-drop: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.22));
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--page); }
+body {
+  font-family: 'Inter', system-ui, sans-serif; color: var(--t1); -webkit-font-smoothing: antialiased;
+  display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px;
+}
+main { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+h1 { margin: 0 0 22px; font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+
+/* the logo stands on a soft diamond shadow under its bottom tile, as in the app */
+.logo-stand { position: relative; display: inline-block; isolation: isolate; margin-bottom: 10px; }
+.logo-stand img { position: relative; z-index: 1; display: block; filter: var(--logo-drop); }
+.logo-stand::before {
+  content: ''; position: absolute; z-index: 0; left: 50%; bottom: 8%; width: 66%; aspect-ratio: 1;
+  background: var(--shadow); border-radius: 8%; filter: blur(9px);
+  transform: translate(-50%, 50%) scaleY(0.58) rotate(45deg);
+}
+
+/* the one next step: LEMMA's tessellated button, grown 3 % under the pointer and 97 % pressed */
+.dl {
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  height: 52px; padding: 0 28px; border-radius: 10px; border: 1px solid var(--btn);
+  background: var(--btn); color: var(--btn-ink); font: 600 16px 'Inter', system-ui, sans-serif; text-decoration: none;
+  transition: scale 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+.dl:hover { background: var(--btn-hover); border-color: var(--btn-hover); scale: 1.03; }
+.dl:active { scale: 0.97; }
+.dl:focus-visible { outline: 3px solid var(--t1); outline-offset: 3px; }
+.dl svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.dl::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: currentColor;
+  -webkit-mask-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='15.5885'%3E%3Cpath d='M0 .3637L4.1851 7.6125L-4.1851 7.6125ZM9 .3637L13.1851 7.6125L4.8149 7.6125ZM4.5 8.1579L8.6851 15.4067L.3149 15.4067Z'/%3E%3Cpath fill-opacity='.39' d='M4.5 7.4306L.3149 .1818L8.6851 .1818ZM0 15.2248L-4.1851 7.976L4.1851 7.976ZM9 15.2248L4.8149 7.976L13.1851 7.976Z'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 56% 140% at 50% 50%, rgba(0, 0, 0, 0.08) 50%, #000 96%);
+  mask-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='15.5885'%3E%3Cpath d='M0 .3637L4.1851 7.6125L-4.1851 7.6125ZM9 .3637L13.1851 7.6125L4.8149 7.6125ZM4.5 8.1579L8.6851 15.4067L.3149 15.4067Z'/%3E%3Cpath fill-opacity='.39' d='M4.5 7.4306L.3149 .1818L8.6851 .1818ZM0 15.2248L-4.1851 7.976L4.1851 7.976ZM9 15.2248L4.8149 7.976L13.1851 7.976Z'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 56% 140% at 50% 50%, rgba(0, 0, 0, 0.08) 50%, #000 96%);
+  -webkit-mask-size: 9px 15.5885px, 100% 100%;
+  mask-size: 9px 15.5885px, 100% 100%;
+  -webkit-mask-repeat: repeat, no-repeat;
+  mask-repeat: repeat, no-repeat;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  opacity: 0.2;
+  transition: opacity 0.18s ease;
+}
+.dl:is(:hover, :focus-visible)::before { opacity: 0.34; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dl, .dl::before { transition: none; }
+  .dl:hover, .dl:active { scale: none; }
+}

@@ -1,0 +1,93 @@
+/* LEMMA's tessellated triangles (lemma src/look/triangles/triangles.css, veil-triangles.css; src/styles/base.css's
+   theme wave), drawn by triangles.js. */
+
+/* the field: one canvas over the whole window, over every element, letting every press through */
+.ztri {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 10001;
+}
+/* the home page: behind the page's elements; the page's own ground is the body's, so the field shows between them */
+.ztri.ztri-under {
+  z-index: 0;
+}
+body[data-tri-under] > .app {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+/* the home page's lattice, under the field: its outlines are this still background, very faint, so the canvas draws
+   only the filled triangles */
+.ztri-rest {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='24.2487'%3E%3Cpath d='M0 .5H14M0 12.6244H14M0 0L7 12.1244L14 0M7 12.1244L14 24.2487M7 12.1244L0 24.2487' fill='none' stroke='rgba(248,248,247,.022)' stroke-width='1'/%3E%3C/svg%3E")
+    0 0 / 14px 24.2487px;
+}
+:root.light .ztri-rest {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='24.2487'%3E%3Cpath d='M0 .5H14M0 12.6244H14M0 0L7 12.1244L14 0M7 12.1244L14 24.2487M7 12.1244L0 24.2487' fill='none' stroke='rgba(28,27,26,.022)' stroke-width='1'/%3E%3C/svg%3E");
+}
+
+/* a popup's veil: the lattice's outlines, light on the dark in both themes, under its filled triangles */
+.vtri {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='24.2487'%3E%3Cpath d='M0 .5H14M0 12.6244H14M0 0L7 12.1244L14 0M7 12.1244L14 24.2487M7 12.1244L0 24.2487' fill='none' stroke='rgba(248,248,247,.04)' stroke-width='1'/%3E%3C/svg%3E")
+    0 0 / 14px 24.2487px;
+  transition: opacity 0.12s;
+}
+/* the veil coming in: its darkness drawn by the sweep's canvas, the lattice after */
+.vtri-sweep {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.veil.vtri-on {
+  animation: none;
+}
+.veil.vtri-host-in {
+  background: transparent !important;
+}
+/* the dialog over the veil's canvases */
+.veil.vtri-on > :not(canvas) {
+  position: relative;
+}
+/* the veil's ghost fading once the popup has gone: over where the veil was, no presses */
+.vtri-ghost {
+  position: fixed;
+  pointer-events: none;
+}
+
+/* light/dark in a wave out of the button pressed: no cross-fade; the new page shown inside the wave's outline, the old
+   page's colour on the triangles just inside its front */
+html.theme-wave::view-transition-old(root),
+html.theme-wave::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+.theme-wave-cells {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 2147483647;
+  pointer-events: none;
+}
+
+/* the home page's cards keep their ground when hovered, so the field shows between the page's elements, not through
+   them */
+body[data-tri-under] .zcard:hover {
+  background: linear-gradient(var(--synbg), var(--synbg)), var(--n800);
+}

@@ -1,6 +1,7 @@
 # Enkefalos IQ: house rules
 
-The app is Enkefalos IQ (Inference Quantizer). The repository keeps the name `quantizer`.
+The app is Enkefalos IQ (Inference Quantizer). The repository is `enkefalos-iq` (renamed from `quantizer`); the Python
+package keeps the name `quantizer`.
 
 - **Branches:** `main` holds the first commit only. All work goes to `development`. Merge to `main` only when the
   principal says so.
@@ -17,3 +18,9 @@ The app is Enkefalos IQ (Inference Quantizer). The repository keeps the name `qu
   without asking inside a workspace and ask outside it. Tests use `tests/fake_llama_server.py`.
 - **Engine:** llama.cpp tools, run as child processes. The app reads their output for progress.
 - **Tests:** run only the tests that touch what changed.
+- **Desktop app:** installed with `packaging/installer.iss` (Inno Setup 6.7, follows Windows light or dark, the app's
+  colours). `quantizer/desktop.py` opens the window; `quantizer/bundle.py` knows where files are when installed. Code
+  that runs as a child Python goes through `bundle.python()`, never `sys.executable`. The Windows build and its checks
+  run in `.github/workflows/windows-app.yml`.
+- **Website:** `site/` only, served by Vercel at iq.enkefalos.co.uk. Logo, name, one download button. Nothing else.
+

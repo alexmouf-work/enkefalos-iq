@@ -191,7 +191,7 @@ function renderSideTools() {
   const t = clear($('sideTools'));
   const th = iconButton('moon', 'Switch theme');
   th.setAttribute('data-theme-toggle', '');
-  th.addEventListener('click', () => applyTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light'));
+  th.addEventListener('click', () => switchTheme(th, () => applyTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light')));
   const set = iconButton('more', 'Settings');
   set.addEventListener('click', () => openSettings());
   t.append(th, set);

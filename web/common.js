@@ -101,9 +101,14 @@ function applyTheme(t) {
   document.querySelectorAll('[data-theme-toggle]').forEach((b) => { b.setAttribute('aria-label', label); b.title = label; });
   document.querySelectorAll('[data-theme-seg] .zsegb').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
 }
+// light/dark in a wave of triangles out of the button pressed (triangles.js), or at once
+function switchTheme(button, apply) {
+  if (typeof window.themeWave === 'function') window.themeWave(button, apply);
+  else apply();
+}
 function wireTheme() {
   document.querySelectorAll('[data-theme-toggle]').forEach((b) => b.addEventListener('click', () => {
-    applyTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light');
+    switchTheme(b, () => applyTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light'));
   }));
   document.querySelectorAll('[data-theme-seg] .zsegb').forEach((b) => b.addEventListener('click', () => applyTheme(b.dataset.theme)));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {

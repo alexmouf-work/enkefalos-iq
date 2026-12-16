@@ -111,7 +111,10 @@ function applyTheme(t) {
   document.querySelectorAll('#themeSeg .zsegb').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
 }
 $('themeBtn').addEventListener('click', () => {
-  applyTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light');
+  const apply = () => applyTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light');
+  // light/dark in a wave of triangles out of the button (triangles.js), or at once
+  if (typeof window.themeWave === 'function') window.themeWave($('themeBtn'), apply);
+  else apply();
 });
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
   if ((localStorage.getItem('quantizer-theme') || 'system') === 'system') applyTheme('system');
