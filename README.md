@@ -56,7 +56,7 @@ The app does these steps:
 |---|---|
 | Download | Gets the model from Hugging Face. Only for Hugging Face names. |
 | Convert to GGUF | Converts the model to a 16-bit GGUF file. Only for models that are not GGUF files. |
-| Measuring copy | Makes an 8-bit copy. Only when the model is too large for the memory. |
+| Smaller copy to measure | Makes an 8-bit copy. Only when the model is too large for the memory. |
 | Measure importance | Runs the sample text through the model to find the important weights. |
 | Quantize | Writes the small model. |
 | Clean up | Deletes the working files. |
