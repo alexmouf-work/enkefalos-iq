@@ -5,7 +5,7 @@
   "redirects": [
     {
       "source": "/download",
-      "destination": "https://github.com/alexmouf-work/enkefalos-iq/releases/latest/download/Enkefalos-IQ-Setup.exe",
+      "destination": "https://github.com/alexmouf-work/enkefalos-iq-releases/releases/latest/download/Enkefalos-IQ-Setup.exe",
       "permanent": false
     }
   ],

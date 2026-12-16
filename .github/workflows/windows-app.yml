@@ -17,6 +17,10 @@ on:
       llama_tag:
         description: "llama.cpp release tag (latest for the newest)"
         default: "latest"
+      release:
+        description: "Publish this installer to enkefalos-iq-releases (needs the RELEASES_TOKEN secret)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -130,6 +134,31 @@ jobs:
           name: Enkefalos-IQ-Setup-${{ steps.v.outputs.version }}
           path: installer/Enkefalos-IQ-Setup.exe
           retention-days: 30
+
+      - name: Publish the release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          REPO: alexmouf-work/enkefalos-iq-releases
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          if (-not $env:GH_TOKEN) { throw "Add the RELEASES_TOKEN secret to this repository first." }
+          # a release needs a commit to point at: give an empty repository its README
+          gh api "repos/$env:REPO/commits?per_page=1" 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            $readme = "# Enkefalos IQ`n`nInstallers for Enkefalos IQ. Download the newest from Releases, or from https://iq.enkefalos.co.uk.`n"
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($readme))
+            gh api -X PUT "repos/$env:REPO/contents/README.md" -f message="Start the releases" -f content="$b64" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not start $env:REPO" }
+          }
+          $llama = (Get-Content "dist/Enkefalos IQ/llama.cpp/VERSION").Trim()
+          $notes = @"
+          Windows 10 and 11, 64-bit. Includes llama.cpp $llama (NVIDIA CUDA 12; without an NVIDIA card the processor does the work).
+
+          The installer is not signed. If Windows shows "Windows protected your PC", click More info, then Run anyway.
+          "@
+          gh release create "v$env:VERSION" installer/Enkefalos-IQ-Setup.exe --repo $env:REPO --title "Enkefalos IQ $env:VERSION" --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw "Publishing failed. If v$env:VERSION exists already, raise __version__ in quantizer/__init__.py." }
 
       - name: Keep the screenshots
         if: always()
