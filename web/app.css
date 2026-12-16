@@ -441,3 +441,63 @@ a.zli:hover b { color: var(--syn); }
 .saved-box .zq { overflow-wrap: anywhere; }
 .stage.skipped .st-t b { color: var(--t2); }
 .run-note { margin: 0; overflow-wrap: anywhere; }
+
+/* ---- the desktop window's own title bar (titlebar.js), in the manner of Claude for Desktop ---- */
+:root { --tb: 0px; }
+:root.desktop { --tb: 40px; }
+:root.desktop body { padding-top: var(--tb); box-sizing: border-box; }
+:root.desktop .app { min-height: calc(100vh - var(--tb)); }
+.tb {
+  position: fixed; top: 0; left: 0; right: 0; height: var(--tb); z-index: 1000;
+  display: flex; align-items: stretch; background: var(--n900); color: var(--t2);
+  user-select: none; -webkit-user-select: none;
+}
+.tb-l { display: flex; align-items: center; gap: 2px; padding-left: 8px; }
+.tb-drag { flex: 1; }
+.tb-r { display: flex; }
+.tb svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.tb-b {
+  width: 32px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: var(--r-label); background: transparent; color: var(--t2); cursor: default; padding: 0;
+}
+.tb-b:hover:not(:disabled), .tb-b.on { background: var(--synbg); color: var(--t1); }
+.tb-b:disabled { opacity: 0.35; }
+.tb-w {
+  width: 46px; height: 100%; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; color: var(--t2); cursor: default; padding: 0; border-radius: 0;
+}
+.tb-w svg { width: 14px; height: 14px; stroke-width: 1.1; }
+.tb-w:hover { background: var(--synbg); color: var(--t1); }
+.tb-w.tb-close:hover { background: #c42b1c; color: #fff; }
+/* the title bar's buttons do not grow or shrink like the page's */
+.tb button, .tb button:hover, .tb button:active { scale: none; }
+
+.tb-menu {
+  position: fixed; z-index: 1001; min-width: 248px; padding: 6px; display: flex; flex-direction: column; gap: 1px;
+  background: var(--n800); border: 1px solid var(--n500); border-radius: var(--r-control);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.tb-menu[hidden] { display: none; }
+.tb-mi {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 32px; padding: 6px 10px;
+  border: 0; border-radius: var(--r-label); background: transparent; color: var(--t1); text-align: left;
+  font: 400 13.5px 'Inter', system-ui, sans-serif; cursor: default;
+}
+.tb-mi:hover { background: var(--synbg); }
+.tb-mi > span { display: flex; flex-direction: column; gap: 2px; }
+.tb-mi kbd { font: 400 12px 'Inter', system-ui, sans-serif; color: var(--t3); }
+.tb-note { font-size: 12px; color: var(--t3); }
+.tb-note:empty { display: none; }
+.tb-menu hr { border: 0; border-top: 1px solid var(--n600); margin: 4px 2px; }
+.tb-ver { padding: 6px 10px 4px; font-size: 12px; color: var(--t3); }
+
+.tb-edge { position: fixed; z-index: 1002; }
+.tb-edge-n { top: 0; left: 8px; right: 8px; height: 4px; cursor: ns-resize; }
+.tb-edge-s { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+.tb-edge-e { right: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+.tb-edge-w { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+.tb-edge-nw { top: 0; left: 0; width: 8px; height: 8px; cursor: nwse-resize; }
+.tb-edge-ne { top: 0; right: 0; width: 8px; height: 8px; cursor: nesw-resize; }
+.tb-edge-sw { bottom: 0; left: 0; width: 8px; height: 8px; cursor: nesw-resize; }
+.tb-edge-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+:root.maximized .tb-edges { display: none; }

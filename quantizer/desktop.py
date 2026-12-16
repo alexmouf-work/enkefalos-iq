@@ -16,7 +16,7 @@ import threading
 import urllib.request
 import webbrowser
 
-from . import bundle, launch, system, updater
+from . import bundle, launch, system, updater, winframe
 from .server import serve
 
 log = logging.getLogger("quantizer.desktop")
@@ -90,11 +90,45 @@ def _background() -> str:
     return BACKGROUND.get(theme, BACKGROUND["dark"])
 
 
+class WindowApi:
+    """What the page's own title bar may ask of the window (pywebview exposes the public methods as
+    window.pywebview.api). Private attributes stay hidden from the page."""
+
+    def __init__(self, window, request_close) -> None:
+        self._window = window
+        self._request_close = request_close
+
+    def minimize(self) -> None:
+        self._window.minimize()
+
+    def toggle_maximize(self) -> bool:
+        return winframe.toggle_maximize(self._window)
+
+    def is_maximized(self) -> bool:
+        return winframe.is_maximized(self._window)
+
+    def begin(self, what: str) -> None:
+        """Move the window ("move") or resize it from an edge (n, s, e, w, ne, nw, se, sw)."""
+        winframe.begin(self._window, str(what))
+
+    def set_zoom(self, factor: float) -> None:
+        winframe.set_zoom(self._window, factor)
+
+    def close(self) -> None:
+        self._request_close()
+
+
 def _open_window(httpd, url: str) -> None:
     import webview  # imported late: the headless mode and the tests do not need it
 
-    window = webview.create_window("Enkefalos IQ", url, width=1280, height=860, min_size=(820, 560),
-                                   background_color=_background(), text_select=True)
+    own_frame = winframe.ENABLED          # Windows: our own title bar in the page, no Windows frame
+    if own_frame:
+        url += "?shell=1"                 # the pages draw the bar (titlebar.js), and remember it for the window
+    api = WindowApi(None, lambda: request_close())
+    window = webview.create_window("Enkefalos IQ", url, js_api=api if own_frame else None, width=1280, height=860,
+                                   min_size=(820, 560), background_color=_background(), text_select=True,
+                                   frameless=own_frame, easy_drag=False, shadow=True)
+    api._window = window
     quitting = threading.Event()
 
     def ask_then_quit() -> None:
@@ -107,6 +141,13 @@ def _open_window(httpd, url: str) -> None:
             return True
         threading.Thread(target=ask_then_quit, daemon=True).start()
         return False
+
+    def request_close() -> None:
+        """The title bar's close button: like the Windows close button, it asks while a job runs."""
+        if launch.job_running(httpd):
+            threading.Thread(target=ask_then_quit, daemon=True).start()
+        else:
+            quit_now()
 
     def quit_now() -> None:
         quitting.set()
@@ -121,7 +162,18 @@ def _open_window(httpd, url: str) -> None:
         except Exception:
             log.exception("bring to front")
 
+    def tell_page(maximized: bool) -> None:
+        try:
+            window.evaluate_js(f"window.eiqTitlebar && window.eiqTitlebar.setMax({'true' if maximized else 'false'})")
+        except Exception:
+            pass
+
     window.events.closing += on_closing
+    if own_frame:
+        window.events.shown += lambda: winframe.prepare(window)
+        window.events.moved += lambda *a: winframe.refit(window)
+        window.events.maximized += lambda *a: tell_page(True)
+        window.events.restored += lambda *a: tell_page(False)
     bundle.window, bundle.on_show, bundle.on_quit = window, show, quit_now
     storage = system.SETTINGS_DIR / "webview"
     storage.mkdir(parents=True, exist_ok=True)

@@ -169,3 +169,40 @@ class FetchLlamaTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TitleBarApi(unittest.TestCase):
+    """The page's title bar reaches the window only through these methods."""
+
+    def test_delegates_to_the_window(self):
+        from unittest import mock
+        from quantizer import desktop
+        win = mock.Mock()
+        closes = []
+        api = desktop.WindowApi(win, lambda: closes.append(1))
+        with mock.patch.object(desktop.winframe, "toggle_maximize", return_value=True) as tm, \
+             mock.patch.object(desktop.winframe, "begin") as begin, \
+             mock.patch.object(desktop.winframe, "set_zoom") as zoom:
+            api.minimize()
+            self.assertTrue(api.toggle_maximize())
+            api.begin("se")
+            api.set_zoom(1.25)
+            api.close()
+        win.minimize.assert_called_once()
+        tm.assert_called_once_with(win)
+        begin.assert_called_once_with(win, "se")
+        zoom.assert_called_once_with(win, 1.25)
+        self.assertEqual(closes, [1])
+
+    def test_only_its_methods_are_public(self):
+        from quantizer import desktop
+        public = sorted(n for n in dir(desktop.WindowApi) if not n.startswith("_"))
+        self.assertEqual(public, ["begin", "close", "is_maximized", "minimize", "set_zoom", "toggle_maximize"])
+
+    def test_unknown_edge_does_nothing(self):
+        from unittest import mock
+        from quantizer import winframe
+        win = mock.Mock()
+        with mock.patch.object(winframe, "_on_ui") as ui:
+            winframe.begin(win, "middle")
+        ui.assert_not_called()

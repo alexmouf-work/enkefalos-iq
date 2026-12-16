@@ -1,7 +1,7 @@
 /* Infer: the chat page. Built on app.css (LEMMA tokens and controls). */
 
 .chat-page { overflow: hidden; }
-.shell { display: grid; grid-template-columns: 276px 1fr; height: 100vh; height: 100dvh; }
+.shell { display: grid; grid-template-columns: 276px 1fr; height: calc(100vh - var(--tb, 0px)); height: calc(100dvh - var(--tb, 0px)); }
 .shell.no-side { grid-template-columns: 0 1fr; }
 .shell.no-side .side { visibility: hidden; }
 .small { font-size: 13px; }

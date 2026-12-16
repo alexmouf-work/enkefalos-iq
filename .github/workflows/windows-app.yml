@@ -128,6 +128,10 @@ jobs:
           $p | Stop-Process -Force
           Start-Sleep -Seconds 2
           "update over the installed app: done, and it opened again"
+          # the app's own title bar, used with the mouse on the runner's desktop
+          python -m pip install -q pillow
+          python packaging/window_check.py "$app" shots
+          if ($LASTEXITCODE -ne 0) { throw "the title bar failed its checks (see the screenshots artifact)" }
           Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
           Start-Sleep -Seconds 3
           if (Test-Path "$app\Enkefalos IQ.exe") { throw "uninstall left the app behind" }
