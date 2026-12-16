@@ -107,6 +107,9 @@ def main() -> int:
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.5)
     s = scale(hwnd)
+    r, wa = rect(hwnd), work_area()
+    check("the window fits on the screen", r[0] >= wa[0] - 1 and r[1] >= wa[1] - 1 and r[2] <= wa[2] + 1 and r[3] <= wa[3] + 1,
+          f"{r} in {wa}")
     style = user32.GetWindowLongW(hwnd, -16)
     check("no Windows title bar", not (style & WS_CAPTION), hex(style))
     shot(shots, "normal")

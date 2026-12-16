@@ -133,3 +133,32 @@ def set_zoom(window, factor: float) -> None:
         form.browser.webview.ZoomFactor = factor
 
     _on_ui(form, go)
+
+
+def fit_size(size: tuple[int, int], min_size: tuple[int, int], work: tuple[int, int] | None) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The window's first size and its smallest size, so that both fit on the screen (`work`: the work area in
+    the window's units). A window larger than the screen would put its own buttons out of reach."""
+    if not work:
+        return size, min_size
+    ww, wh = work
+    w = max(320, min(size[0], int(ww * 0.92)))
+    h = max(240, min(size[1], int(wh * 0.92)))
+    return (w, h), (min(min_size[0], w), min(min_size[1], h))
+
+
+def work_area() -> tuple[int, int] | None:
+    """The primary monitor's work area (the screen less the taskbar), in the window's units (DPI-scaled pixels)."""
+    if not ENABLED:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        r = wintypes.RECT()
+        ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)   # SPI_GETWORKAREA
+        try:
+            scale = ctypes.windll.user32.GetDpiForSystem() / 96   # 1.0 while the process is not DPI aware
+        except AttributeError:
+            scale = 1.0
+        return int((r.right - r.left) / scale), int((r.bottom - r.top) / scale)
+    except Exception:
+        return None

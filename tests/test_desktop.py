@@ -206,3 +206,12 @@ class TitleBarApi(unittest.TestCase):
         with mock.patch.object(winframe, "_on_ui") as ui:
             winframe.begin(win, "middle")
         ui.assert_not_called()
+
+
+class WindowSize(unittest.TestCase):
+    def test_fits_small_screens(self):
+        from quantizer import winframe
+        self.assertEqual(winframe.fit_size((1280, 860), (820, 560), (1024, 720)), ((942, 662), (820, 560)))
+        self.assertEqual(winframe.fit_size((1280, 860), (820, 560), (800, 560)), ((736, 515), (736, 515)))
+        self.assertEqual(winframe.fit_size((1280, 860), (820, 560), (2560, 1400)), ((1280, 860), (820, 560)))
+        self.assertEqual(winframe.fit_size((1280, 860), (820, 560), None), ((1280, 860), (820, 560)))
