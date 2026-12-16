@@ -125,8 +125,11 @@ def _open_window(httpd, url: str) -> None:
     if own_frame:
         url += "?shell=1"                 # the pages draw the bar (titlebar.js), and remember it for the window
     api = WindowApi(None, lambda: request_close())
-    (width, height), min_size = winframe.fit_size((1280, 860), (820, 560), winframe.work_area())
+    area = winframe.work_area()
+    (width, height), min_size = winframe.fit_size((1280, 860), (820, 560), area[2:] if area else None)
+    x, y = winframe.centred((width, height), area)
     window = webview.create_window("Enkefalos IQ", url, js_api=api if own_frame else None, width=width, height=height,
+                                   x=x, y=y,
                                    min_size=min_size, background_color=_background(), text_select=True,
                                    frameless=own_frame, easy_drag=False, shadow=True)
     api._window = window

@@ -146,8 +146,9 @@ def fit_size(size: tuple[int, int], min_size: tuple[int, int], work: tuple[int, 
     return (w, h), (min(min_size[0], w), min(min_size[1], h))
 
 
-def work_area() -> tuple[int, int] | None:
-    """The primary monitor's work area (the screen less the taskbar), in the window's units (DPI-scaled pixels)."""
+def work_area() -> tuple[int, int, int, int] | None:
+    """The primary monitor's work area (the screen less the taskbar) as (left, top, width, height), in the window's
+    units (DPI-scaled pixels)."""
     if not ENABLED:
         return None
     try:
@@ -159,6 +160,16 @@ def work_area() -> tuple[int, int] | None:
             scale = ctypes.windll.user32.GetDpiForSystem() / 96   # 1.0 while the process is not DPI aware
         except AttributeError:
             scale = 1.0
-        return int((r.right - r.left) / scale), int((r.bottom - r.top) / scale)
+        return (int(r.left / scale), int(r.top / scale), int((r.right - r.left) / scale),
+                int((r.bottom - r.top) / scale))
     except Exception:
         return None
+
+
+def centred(size: tuple[int, int], area: tuple[int, int, int, int] | None) -> tuple[int | None, int | None]:
+    """Where the window goes so that it sits in the middle of the work area. A frameless window otherwise gets
+    Windows' default place, which can push its edge off a small screen."""
+    if not area:
+        return None, None
+    left, top, ww, wh = area
+    return left + max(0, (ww - size[0]) // 2), top + max(0, (wh - size[1]) // 2)

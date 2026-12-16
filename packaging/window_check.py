@@ -148,12 +148,16 @@ def main() -> int:
     check("dragging the bar moves the window", abs(after[0] - before[0] - 150) <= 12 and abs(after[1] - before[1] - 80) <= 12,
           f"{before} -> {after}")
 
-    # resize from the bottom-right corner
+    # move it back, so the corner is on the screen again
+    back = rect(hwnd)
+    drag(back[0] + int(420 * s), bar_y(), -150, -80)
+
+    # resize from the bottom-right corner: smaller, so the corner stays on a small screen
     before = rect(hwnd)
-    drag(before[2] - 3, before[3] - 3, 120, 90)
+    drag(before[2] - 3, before[3] - 3, -90, -50)
     after = rect(hwnd)
     check("dragging the corner resizes the window",
-          (after[2] - after[0]) - (before[2] - before[0]) >= 100 and (after[3] - after[1]) - (before[3] - before[1]) >= 70,
+          (before[2] - before[0]) - (after[2] - after[0]) >= 70 and (before[3] - before[1]) - (after[3] - after[1]) >= 35,
           f"{before} -> {after}")
     shot(shots, "moved-resized")
 

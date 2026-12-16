@@ -215,3 +215,9 @@ class WindowSize(unittest.TestCase):
         self.assertEqual(winframe.fit_size((1280, 860), (820, 560), (800, 560)), ((736, 515), (736, 515)))
         self.assertEqual(winframe.fit_size((1280, 860), (820, 560), (2560, 1400)), ((1280, 860), (820, 560)))
         self.assertEqual(winframe.fit_size((1280, 860), (820, 560), None), ((1280, 860), (820, 560)))
+
+    def test_centred_in_the_work_area(self):
+        from quantizer import winframe
+        self.assertEqual(winframe.centred((942, 662), (0, 0, 1024, 720)), (41, 29))
+        self.assertEqual(winframe.centred((800, 600), (48, 0, 1872, 1040)), (584, 220))   # taskbar on the left
+        self.assertEqual(winframe.centred((800, 600), None), (None, None))
