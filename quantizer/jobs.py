@@ -7,7 +7,6 @@ import logging
 import math
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -16,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bundle, modelinfo, parsers, presets, progress, system, tools
+from . import bundle, modelinfo, parsers, presets, procs, progress, system, tools
 
 log = logging.getLogger("quantizer.jobs")
 
@@ -200,14 +199,8 @@ class Job:
     def cancel(self) -> None:
         self.cancelled.set()
         p = self.proc
-        if p and p.poll() is None:
-            try:
-                if sys.platform == "win32":
-                    p.send_signal(signal.CTRL_BREAK_EVENT)  # type: ignore[attr-defined]
-                    time.sleep(0.5)
-                p.terminate()
-            except OSError:
-                pass
+        if p is not None:
+            procs.kill_tree(p)
 
     def _say(self, text: str) -> None:
         with self.lock:
@@ -294,9 +287,14 @@ class Job:
     def _exec(self, stage: Stage, cmd: list[str], parser: parsers.Parser, extra_env: dict | None = None) -> None:
         self._say("$ " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", **(extra_env or {}))
+        if self.cancelled.is_set():
+            return
         flags = NO_WINDOW | (subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0)
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     env=env, cwd=str(self.work_dir), creationflags=flags)
+                                     env=env, cwd=str(self.work_dir), creationflags=flags,
+                                     start_new_session=sys.platform != "win32")
+        if self.cancelled.is_set():  # cancel came while the program was starting
+            procs.kill_tree(self.proc)
         split = parsers.SplitLines()
         tail: collections.deque[str] = collections.deque(maxlen=12)
         assert self.proc.stdout is not None

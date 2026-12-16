@@ -10,7 +10,6 @@ import fnmatch
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -18,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import parsers, system
+from . import parsers, procs, system
 
 MAX_READ_LINES = 2000
 MAX_READ_CHARS = 60_000
@@ -131,7 +130,7 @@ def start_clone(clone: Clone, on_done) -> None:
             cmd = [git(), "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", "clone", "--progress",
                    "--", clone.url, str(clone.path)]
             clone.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                          env=env, creationflags=NO_WINDOW)
+                                          env=env, creationflags=NO_WINDOW, start_new_session=sys.platform != "win32")
             split = parsers.SplitLines()
             assert clone.proc.stdout is not None
             while True:
@@ -179,8 +178,8 @@ def _clone_line(clone: Clone, seg: str) -> None:
 def cancel_clone(clone: Clone) -> None:
     if clone.state == "running":
         clone.state = "cancelled"
-        if clone.proc and clone.proc.poll() is None:
-            clone.proc.terminate()
+        if clone.proc:
+            procs.kill_tree(clone.proc)
 
 
 def unique_dir(name: str) -> Path:
@@ -461,16 +460,7 @@ def run_command(root: Path, command: str, timeout: float = 120, on_output=None, 
 
 
 def _kill(proc: subprocess.Popen) -> None:
-    try:
-        if sys.platform == "win32":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=NO_WINDOW)
-        else:
-            os.killpg(proc.pid, signal.SIGTERM)
-    except (OSError, ProcessLookupError):
-        try:
-            proc.kill()
-        except OSError:
-            pass
+    procs.kill_tree(proc)
 
 
 # ---- changes since the last commit ----------------------------------------------------------------------
