@@ -33,6 +33,8 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
+; the welcome and finish pages carry the logo panel (Inno Setup 6 hides the welcome page unless told)
+DisableWelcomePage=no
 DisableDirPage=auto
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
