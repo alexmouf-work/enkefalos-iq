@@ -12,37 +12,43 @@ The app uses [llama.cpp](https://github.com/ggml-org/llama.cpp) to do the work. 
 - Python 3.10 or later.
 - The llama.cpp programs `llama-server`, `llama-quantize` and `llama-imatrix`.
 - For Quantize only: the llama.cpp source, for the converter `convert_hf_to_gguf.py`.
-- For workspaces from Git: Git. On Windows, install Git for Windows.
+- Git, to get the app and to clone workspaces. On Windows, install Git for Windows.
 
 ## Set up on Windows 11
 
 1. Install Python 3.12 from python.org. Select "Add python.exe to PATH".
-2. Download the newest llama.cpp release from its GitHub releases page. With an NVIDIA card, get the file `llama-<build>-bin-win-cuda-<version>-x64.zip` and the matching `cudart-llama-bin-win-cuda-<version>-x64.zip`. Without one, get the `cpu-x64` file.
-3. Put the contents of both zip files in one folder, for example `C:\llama.cpp\bin`.
-4. Get the llama.cpp source of the same build:
+2. Install Git for Windows. Then get Enkefalos IQ. The repository is private, so Git asks you to sign in to GitHub:
+
+```bash
+git clone -b development https://github.com/alexmouf-work/enkefalos-iq C:\enkefalos-iq
+```
+
+3. Download the newest llama.cpp release from its GitHub releases page. With an NVIDIA card, get the file `llama-<build>-bin-win-cuda-<version>-x64.zip` and the matching `cudart-llama-bin-win-cuda-<version>-x64.zip`. Without one, get the `cpu-x64` file.
+4. Put the contents of both zip files in one folder, for example `C:\llama.cpp\bin`.
+5. Get the llama.cpp source of the same build:
 
 ```bash
 git clone https://github.com/ggml-org/llama.cpp C:\llama.cpp\src
 ```
 
-5. Install the packages:
+6. Install the packages:
 
 ```bash
-pip install -r requirements.txt
+pip install -r C:\enkefalos-iq\requirements.txt
 ```
 
 ```bash
 pip install -r C:\llama.cpp\src\requirements.txt
 ```
 
-6. Start the app:
+7. Start the app. Keep the terminal window open while you use it. To stop the app, press Ctrl+C in that window:
 
 ```bash
-python app.py
+python C:\enkefalos-iq\app.py
 ```
 
-7. The app opens at its home page. Choose **INFER** or **QUANTIZE**.
-8. Open Settings (the three dots). Set the llama.cpp programs folder. For Infer, also set your models folder.
+8. The app opens in your browser at `http://127.0.0.1:8765`. Choose **INFER** or **QUANTIZE**.
+9. Open Settings (the three dots). Set the llama.cpp programs folder. For Infer, also set your models folder.
 
 On macOS and Linux, the steps are the same. Use the llama.cpp release for your system, or build it from the source.
 
