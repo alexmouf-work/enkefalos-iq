@@ -224,3 +224,25 @@ def centred(size: tuple[int, int], area: tuple[int, int, int, int] | None) -> tu
         return None, None
     left, top, ww, wh = area
     return left + max(0, (ww - size[0]) // 2), top + max(0, (wh - size[1]) // 2)
+
+
+def wake(window) -> None:
+    """After a restore from the taskbar: make the page draw again. A frameless window's WebView2 can stay blank
+    (only the window's colour) after a minimise, so it is hidden and shown, and the frame redrawn."""
+    form = window.native
+
+    def go():
+        try:
+            import ctypes
+            from ctypes import wintypes
+            view = form.browser.webview
+            view.Visible = False
+            view.Visible = True
+            view.Focus()
+            swp = ctypes.windll.user32.SetWindowPos
+            swp.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+            swp(_hwnd(form), None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)  # NOSIZE NOMOVE NOZORDER FRAMECHANGED
+        except Exception:
+            log.exception("wake the page")
+
+    _on_ui(form, go)

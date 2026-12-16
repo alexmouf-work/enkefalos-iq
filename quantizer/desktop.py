@@ -177,7 +177,7 @@ def _open_window(httpd, url: str) -> None:
         window.events.shown += lambda: winframe.prepare(window)
         window.events.moved += lambda *a: winframe.refit(window)
         window.events.maximized += lambda *a: tell_page(True)
-        window.events.restored += lambda *a: tell_page(False)
+        window.events.restored += lambda *a: (winframe.wake(window), tell_page(winframe.is_maximized(window)))
     bundle.window, bundle.on_show, bundle.on_quit = window, show, quit_now
     storage = system.SETTINGS_DIR / "webview"
     storage.mkdir(parents=True, exist_ok=True)

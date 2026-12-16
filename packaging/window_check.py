@@ -164,8 +164,10 @@ def main() -> int:
     # minimise, then back
     click(rect(hwnd)[2] - int((46 * 2 + 23) * s), bar_y(), 1.5)
     check("minimise button minimises", bool(user32.IsIconic(hwnd)))
-    user32.ShowWindow(hwnd, 9)          # SW_RESTORE
-    time.sleep(1.5)
+    user32.SendMessageW(hwnd, 0x0112, 0xF120, 0)   # WM_SYSCOMMAND SC_RESTORE: what the taskbar button does
+    time.sleep(3)
+    shot(shots, "restored")
+    check("restored from minimised", not user32.IsIconic(hwnd))
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.5)
 
