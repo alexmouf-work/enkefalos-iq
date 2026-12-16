@@ -75,9 +75,11 @@ jobs:
       - name: Install Inno Setup (6.7 or later)
         run: |
           function Find-Iscc {
-            $c = @("$env:ProgramFiles\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")
+            # the folder name has changed between versions ("Inno Setup 6", "Inno Setup 7"...): search for it
+            $c = @(Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)} -Filter ISCC.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object FullName)
             $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
             if ($cmd) { $c += $cmd.Source }
+            Write-Host "ISCC candidates: $($c -join '; ')"
             $c | Where-Object { Test-Path $_ } | ForEach-Object {
               [pscustomobject]@{ Path = $_; Version = [version]((Get-Item $_).VersionInfo.FileVersion -replace '[^0-9.].*$', '') }
             } | Sort-Object Version -Descending | Select-Object -First 1
