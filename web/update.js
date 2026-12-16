@@ -19,6 +19,7 @@
       hidden = bar.dataset.v || '';
       sessionStorage.setItem('eiq-update-later', hidden);
       bar.hidden = true;
+      room();
     });
     bar.querySelector('.upd-go').addEventListener('click', async (e) => {
       const b = e.currentTarget;
@@ -34,9 +35,16 @@
     document.body.appendChild(bar);
   }
 
+  // the page keeps the room the bar takes, so the bar never covers a button (app.css: --upd)
+  function room() {
+    const h = bar && !bar.hidden ? bar.getBoundingClientRect().height + 40 : 0;
+    document.documentElement.style.setProperty('--upd', `${Math.ceil(h)}px`);
+  }
+  window.addEventListener('resize', room);
+
   function render(u) {
     const show = u && u.enabled && (u.state === 'downloading' || u.state === 'ready') && u.latest && u.latest !== hidden;
-    if (!show) { if (bar && u && u.state !== 'installing') bar.hidden = true; return; }
+    if (!show) { if (bar && u && u.state !== 'installing') bar.hidden = true; room(); return; }
     if (!bar) make();
     bar.hidden = false;
     bar.dataset.v = u.latest;
@@ -54,6 +62,7 @@
       meter.hidden = true;
       go.hidden = false;
     }
+    room();
   }
 
   async function poll() {
