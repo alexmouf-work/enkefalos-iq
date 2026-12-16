@@ -87,7 +87,11 @@ async function api(path, body) {
   const r = await fetch(path, opts);
   let data = {};
   try { data = await r.json(); } catch (e) { /* empty */ }
-  if (!r.ok) throw new Error(data.error || `Error ${r.status}`);
+  if (!r.ok) {
+    const err = new Error(data.error || `Error ${r.status}`);
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 

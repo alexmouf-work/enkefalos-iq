@@ -291,9 +291,9 @@ class Job:
         if self.work_dir.exists() and (partial or not self.options.keep_work):
             shutil.rmtree(self.work_dir, ignore_errors=True)
 
-    def _exec(self, stage: Stage, cmd: list[str], parser: parsers.Parser) -> None:
+    def _exec(self, stage: Stage, cmd: list[str], parser: parsers.Parser, extra_env: dict | None = None) -> None:
         self._say("$ " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", **(extra_env or {}))
         flags = NO_WINDOW | (subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0)
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      env=env, cwd=str(self.work_dir), creationflags=flags)
@@ -356,7 +356,9 @@ class Job:
         w = threading.Thread(target=watch, daemon=True)
         w.start()
         try:
-            self._exec(stage, [bundle.python(), "-c", code, self.info.source, str(target)], _NullParser())
+            token = self.settings.get("hf_token")
+            self._exec(stage, [bundle.python(), "-c", code, self.info.source, str(target)], _NullParser(),
+                       {"HF_TOKEN": token} if token else None)
         finally:
             stop.set()
             w.join(2)

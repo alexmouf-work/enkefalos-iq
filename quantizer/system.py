@@ -69,7 +69,7 @@ def describe() -> dict:
 
 SETTING_KEYS = (
     # Quantize
-    "llama_bin", "llama_src", "converter_python", "last_output", "theme",
+    "llama_bin", "llama_src", "converter_python", "last_output", "theme", "hf_token", "hf_user",
     # Infer: model and server
     "model", "models_dir", "ctx_size", "server_args", "temperature", "top_p", "thinking", "max_steps", "auto_compact",
     # Infer: what the model may use
@@ -77,7 +77,7 @@ SETTING_KEYS = (
     "search_provider", "brave_key", "searxng_url",
 )
 LONG_KEYS = {"mcp_servers": 20000, "preferences": 8000}
-SECRET_KEYS = ("brave_key",)
+SECRET_KEYS = ("brave_key", "hf_token")
 
 
 def _clean(values) -> dict:

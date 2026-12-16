@@ -57,6 +57,18 @@
             <div class="model-h"><b id="modelName"></b><span class="loader-sm" id="modelLoading" hidden></span></div>
             <div class="tags" id="modelTags"></div>
             <ul class="notes" id="modelNotes"></ul>
+            <div class="gate" id="gate" hidden>
+              <p class="gate-t">This model is gated. Hugging Face lets you download it after two steps.</p>
+              <ol class="gate-steps">
+                <li id="gateTerms"><span>Accept the model's terms on its page.</span>
+                  <a class="zb" id="gateOpen" target="_blank" rel="noopener noreferrer">Open model page</a></li>
+                <li id="gateSign"><span id="gateSignText">Add a Hugging Face token that can read.</span>
+                  <a class="zb" href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Make a token</a>
+                  <div class="field-row" id="gateTokenRow"><input class="zin" id="gateToken" type="password" autocomplete="off" spellcheck="false" placeholder="hf_…" aria-label="Hugging Face token">
+                    <button class="zb" type="button" id="gateSave">Save</button></div></li>
+              </ol>
+              <div class="gate-f"><button class="zb zgo" type="button" id="gateCheck">Check again</button><span class="zq small" id="gateStatus" role="status"></span></div>
+            </div>
           </div>
           <p class="err" id="modelErr" role="alert" hidden></p>
         </div>
@@ -179,6 +191,10 @@
         <button class="zb" type="button" data-pick-into="srcDir">Folder…</button></div>
       <p class="status" id="srcStatus"></p>
       <p class="status" id="pyStatus"></p>
+      <label class="set-l" for="hfTokenSet">Hugging Face token</label>
+      <div class="field-row"><input class="zin" id="hfTokenSet" type="password" autocomplete="off" spellcheck="false" placeholder="hf_… (for gated models)">
+        <a class="zb" href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Make a token</a></div>
+      <p class="status" id="hfStatus"></p>
       <div class="conv-setup" id="convSetup" hidden>
         <button class="zb" type="button" id="convSetupBtn">Set up converter</button>
         <p class="zq small" id="convSetupText">Needs Python 3.10 or later from python.org. Downloads about 1 GB.</p>

@@ -39,6 +39,7 @@ class ModelInfo:
     architecture: str | None = None
     files: int = 1
     notes: list[str] = field(default_factory=list)
+    access: str = "ok"             # Hugging Face only: "ok", "terms" (accept them first) or "token" (sign in first)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -218,18 +219,40 @@ def inspect_gguf(path: Path) -> ModelInfo:
 
 # ---- Hugging Face ---------------------------------------------------------------------------------
 
-def inspect_hf(repo_id: str) -> ModelInfo:
+class GatedError(InspectError):
+    """A gated model whose details Hugging Face will not show yet: the page offers the steps to get access."""
+
+    def __init__(self, repo_id: str, access: str) -> None:
+        super().__init__("This model is gated.")
+        self.repo_id, self.access = repo_id, access
+
+
+def _has_token(token: str | None) -> bool:
+    if token:
+        return True
+    try:
+        from huggingface_hub import get_token
+        return bool(get_token())
+    except Exception:
+        return False
+
+
+def inspect_hf(repo_id: str, token: str | None = None) -> ModelInfo:
+    """token: the one from Settings; without it, huggingface_hub uses HF_TOKEN or an `hf auth login` token."""
     try:
         from huggingface_hub import HfApi
         from huggingface_hub.utils import GatedRepoError, RepositoryNotFoundError
     except ImportError as e:  # pragma: no cover - depends on the install
         raise InspectError("Hugging Face downloads need huggingface_hub: pip install huggingface_hub") from e
+    api = HfApi(token=token or None)
+    need = "terms" if _has_token(token) else "token"
     try:
-        info = HfApi().model_info(repo_id, files_metadata=True)
+        info = api.model_info(repo_id, files_metadata=True)
     except GatedRepoError as e:
-        raise InspectError("This model is gated. Accept its terms on Hugging Face, then run: hf auth login") from e
+        raise GatedError(repo_id, need) from e
     except RepositoryNotFoundError as e:
-        raise InspectError("No model with this name, or it is private. Check the name or run: hf auth login") from e
+        raise InspectError("No model with this name, or it is private. Check the name, or add your Hugging Face "
+                           "token in Settings.") from e
     except Exception as e:  # network and the rest
         raise InspectError(f"Could not reach Hugging Face: {e}") from e
     files = [s for s in (info.siblings or []) if s.rfilename.endswith(".safetensors")]
@@ -252,14 +275,19 @@ def inspect_hf(repo_id: str) -> ModelInfo:
     if isinstance(cfg, dict):
         archs = cfg.get("architectures") or []
         arch = archs[0] if archs else cfg.get("model_type")
-    notes = []
+    access = "ok"
     if getattr(info, "gated", False):
-        notes.append("Gated: accept its terms on Hugging Face and log in (hf auth login).")
+        try:
+            api.auth_check(repo_id)
+        except GatedRepoError:
+            access = need
+        except Exception:  # the check itself failed: let the download say what is wrong
+            pass
     return ModelInfo("hf", repo_id, safe_name(repo_id.split("/")[-1]), size, params, precision,
-                     precision not in ("F32", "F16", "BF16", "F64"), arch, len(files), notes)
+                     precision not in ("F32", "F16", "BF16", "F64"), arch, len(files), [], access)
 
 
-def inspect(source: str) -> ModelInfo:
+def inspect(source: str, hf_token: str | None = None) -> ModelInfo:
     source = source.strip().strip('"').strip("'")
     if not source:
         raise InspectError("Choose a model.")
@@ -276,5 +304,5 @@ def inspect(source: str) -> ModelInfo:
             return inspect_safetensors_dir(p.parent)
         raise InspectError("Choose a model folder, a .gguf file or a Hugging Face name.")
     if HF_ID.match(source) and not re.match(r"^[A-Za-z]:", source):
-        return inspect_hf(source)
+        return inspect_hf(source, hf_token)
     raise InspectError("No file or folder at this path.")

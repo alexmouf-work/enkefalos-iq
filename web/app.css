@@ -214,6 +214,21 @@ p { margin: 0; }
 .model-h { display: flex; align-items: center; gap: 10px; }
 .model-h b { font-weight: 600; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+/* a gated Hugging Face model: the steps to get access, in the model card */
+.gate { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; padding: 14px 16px; border-radius: var(--r-control); background: var(--tint-yel); }
+.gate-t { margin: 0; font-weight: 500; color: var(--tint-yel-t); }
+.gate-steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 12px; }
+.gate-steps li { counter-increment: step; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.gate-steps li::before {
+  content: counter(step); flex: none; width: 24px; height: 24px; border-radius: 999px; display: inline-flex;
+  align-items: center; justify-content: center; font-size: 13px; font-weight: 600; background: var(--t1); color: var(--n900);
+}
+.gate-steps li.done::before { background: var(--green); }
+.gate-steps li > span { flex: 1 1 220px; }
+.gate-steps li.done > span { color: var(--t3); text-decoration: line-through; }
+.gate-steps .field-row { flex: 1 1 100%; margin-left: 36px; }
+a.zb { text-decoration: none; }
+.gate-f { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .notes li { font-size: 13.5px; color: var(--tint-yel-t); background: var(--tint-yel); border-radius: var(--r-label); padding: 6px 10px; }
 .err { color: var(--tint-red-t); background: var(--tint-red); border-radius: var(--r-label); padding: 8px 12px; font-size: 14px; }
 .big-err { padding: 12px 16px; font-size: 14.5px; }

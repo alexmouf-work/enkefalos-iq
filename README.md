@@ -165,6 +165,13 @@ The app does these steps:
 | Quantize | Writes the small model. |
 | Clean up | Deletes the working files. |
 
+**Gated models.** Some Hugging Face models need two steps before you can download them. The model card shows them:
+
+1. Click **Open model page** and accept the model's terms on Hugging Face.
+2. Click **Make a token**, make a token that can read, paste it, and click **Save**.
+
+Then click **Check again**. The token is kept with your settings and goes only to Hugging Face. You can change it, or remove it, in Settings.
+
 The time left is a guess at the start. It improves when each program reports its speed. The result shows in Infer's model list.
 
 ## Files the app makes

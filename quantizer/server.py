@@ -145,6 +145,8 @@ class Handler(BaseHTTPRequestHandler):
                 return infer_api.handle_post(self.state.infer, self, path, body)
             if path == "/api/inspect":
                 return self._inspect(body)
+            if path == "/api/hf/token":
+                return self._hf_token(body)
             if path == "/api/converter/setup":
                 return self._json(self.state.convsetup.start(system.load_settings()))
             if path == "/api/app/show":
@@ -191,7 +193,9 @@ class Handler(BaseHTTPRequestHandler):
     def _inspect(self, body: dict) -> None:
         source = str(body.get("source") or "")
         try:
-            info = modelinfo.inspect(source)
+            info = modelinfo.inspect(source, system.load_settings().get("hf_token") or None)
+        except modelinfo.GatedError as e:
+            return self._json({"error": str(e), "code": "gated", "repo": e.repo_id, "access": e.access}, 400)
         except modelinfo.InspectError as e:
             return self._error(str(e))
         except OSError as e:
@@ -204,18 +208,36 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"model": info.to_dict(), "presets": presets.as_dicts(info.params),
                            "free": system.free_disk(source) if info.kind != "hf" else None})
 
+    def _hf_token(self, body: dict) -> None:
+        """Save a Hugging Face token after Hugging Face accepts it; an empty one signs out."""
+        token = str(body.get("token") or "").strip()
+        if not token:
+            system.save_settings({"hf_token": "", "hf_user": ""})
+            return self._json({"user": None})
+        try:
+            from huggingface_hub import HfApi
+            who = HfApi().whoami(token=token)
+        except Exception as e:
+            log.info("Hugging Face token refused: %s", type(e).__name__)
+            return self._error("Hugging Face did not accept this token. Check it, and that it can read.")
+        user = str(who.get("name") or "")
+        system.save_settings({"hf_token": token, "hf_user": user})
+        return self._json({"user": user})
+
     def _start(self, body: dict) -> None:
         with self.state.lock:
             if self.state.job and self.state.job.state == "running":
                 return self._error("A job is already running.", 409)
             opts = jobs.Options.from_dict(body)
             info = self.state.last_info.get(opts.source)
+            settings = system.load_settings()
             if info is None:
                 try:
-                    info = modelinfo.inspect(opts.source)
+                    info = modelinfo.inspect(opts.source, settings.get("hf_token") or None)
                 except modelinfo.InspectError as e:
                     return self._error(str(e))
-            settings = system.load_settings()
+            if info.access != "ok":
+                return self._error("Get access to this model on Hugging Face first.")
             job = jobs.Job(opts, info, settings, demo=self.state.demo)
             try:
                 job.check()

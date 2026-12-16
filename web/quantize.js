@@ -159,6 +159,7 @@ async function inspect(source) {
   $('modelName').textContent = 'Reading…';
   $('modelTags').replaceChildren();
   $('modelNotes').replaceChildren();
+  $('gate').hidden = true;
   $('modelLoading').hidden = false;
   $('modelLoading').replaceChildren(loader().firstChild);
   try {
@@ -171,9 +172,15 @@ async function inspect(source) {
     if (seq !== ui.inspectSeq) return;
     ui.model = null;
     ui.presets = [];
-    $('model').hidden = true;
-    $('modelErr').textContent = e.message;
-    $('modelErr').hidden = false;
+    if (e.data && e.data.code === 'gated') {
+      // Hugging Face hides this model's details until there is access: show the steps in the card
+      $('modelName').textContent = e.data.repo;
+      showGate(e.data.repo, e.data.access);
+    } else {
+      $('model').hidden = true;
+      $('modelErr').textContent = e.message;
+      $('modelErr').hidden = false;
+    }
   } finally {
     if (seq === ui.inspectSeq) $('modelLoading').hidden = true;
     renderTypes();
@@ -196,7 +203,55 @@ function renderModel() {
   add(m.architecture);
   const notes = $('modelNotes');
   notes.replaceChildren(...(m.notes || []).map((n) => el('li', null, n)));
+  if (m.kind === 'hf' && m.access && m.access !== 'ok') showGate(m.source, m.access);
+  else $('gate').hidden = true;
 }
+
+// ---- gated Hugging Face models: accept the terms, add a token, check again ------------------------
+
+function showGate(repo, access) {
+  $('gate').hidden = false;
+  $('gateOpen').href = `https://huggingface.co/${repo}`;
+  const signed = access === 'terms';
+  $('gateSign').classList.toggle('done', signed);
+  $('gateTokenRow').hidden = signed;
+  $('gateSignText').textContent = signed
+    ? `Signed in to Hugging Face${ui.hfUser ? ` as ${ui.hfUser}` : ''}.`
+    : 'Add a Hugging Face token that can read.';
+  $('gateStatus').textContent = signed ? 'Accept the terms, then check again.' : '';
+}
+
+async function saveHfToken(token) {
+  const r = await api('/api/hf/token', { token });
+  ui.hfUser = r.user || '';
+  renderHf();
+  return r.user;
+}
+
+function renderHf() {
+  const s = $('hfStatus');
+  s.className = `status ${ui.hfUser ? 'ok' : ''}`;
+  s.textContent = ui.hfUser ? `Signed in as ${ui.hfUser}` : 'Not signed in. Needed only for gated models.';
+  $('hfTokenSet').value = ui.hfUser ? 'set' : '';
+}
+
+$('gateSave').addEventListener('click', async () => {
+  const token = $('gateToken').value.trim();
+  if (!token) return;
+  $('gateSave').disabled = true;
+  $('gateStatus').textContent = 'Checking the token…';
+  try {
+    await saveHfToken(token);
+    $('gateToken').value = '';
+    inspect(currentSource());
+  } catch (e) {
+    $('gateStatus').textContent = e.message;
+  } finally {
+    $('gateSave').disabled = false;
+  }
+});
+$('gateToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('gateSave').click(); });
+$('gateCheck').addEventListener('click', () => inspect(currentSource()));
 
 let localTimer = null;
 $('sourceLocal').addEventListener('input', () => {
@@ -330,6 +385,10 @@ function refreshStart() {
   if (m && !toolsReadyFor(m)) {
     ok = false;
     hint = m.kind === 'gguf' ? 'llama.cpp not found' : 'llama.cpp converter not ready';
+  }
+  if (m && m.access && m.access !== 'ok') {
+    ok = false;
+    hint = 'Get access first';
   }
   $('goHint').textContent = hint;
   $('startBtn').disabled = !ok;
@@ -618,6 +677,15 @@ $('saveSettings').addEventListener('click', async () => {
   try {
     const r = await api('/api/settings', { llama_bin: $('binDir').value.trim(), llama_src: $('srcDir').value.trim() });
     renderTools(r.tools);
+    const token = $('hfTokenSet').value.trim();
+    if (token !== 'set' && (token || ui.hfUser)) {
+      try {
+        await saveHfToken(token);
+      } catch (e) {
+        flash($('hfStatus'), e.message);
+        return;
+      }
+    }
     closeSettings();
   } catch (e) {
     flash($('srcStatus'), e.message);
@@ -634,6 +702,8 @@ $('saveSettings').addEventListener('click', async () => {
     ui.allPresets = s.presets;
     $('binDir').value = s.settings.llama_bin || '';
     $('srcDir').value = s.settings.llama_src || '';
+    ui.hfUser = s.settings.hf_token ? (s.settings.hf_user || 'your account') : '';
+    renderHf();
     if (s.settings.last_output) $('outDir').value = s.settings.last_output;
     renderTools(s.tools);
     renderTypes();
