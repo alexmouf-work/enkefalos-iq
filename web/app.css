@@ -136,7 +136,7 @@ p { margin: 0; }
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px;
   border-radius: var(--r-control); border: 1px solid var(--n600); background: transparent; color: var(--t1);
   font: 500 14.5px 'Inter', system-ui, sans-serif; cursor: pointer; white-space: nowrap;
-  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+  transition: scale 0.14s ease, border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 .zb:hover { border-color: var(--n500); color: var(--syn); background: var(--synbg); }
 .zb:disabled { opacity: 0.45; cursor: default; }
@@ -357,18 +357,28 @@ p { margin: 0; }
 
 /* ---- brand and home ---- */
 a.brand { color: var(--t1); text-decoration: none; }
-.brand img { border-radius: 7px; }
 .home { flex: 1; width: 100%; max-width: 820px; margin: 0 auto; padding: 40px 20px 60px; display: flex; flex-direction: column; gap: 36px; }
 .home-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding-top: 12px; }
-.home-logo { border-radius: 28px; display: block; margin-bottom: 8px; }
+.home-logo { display: block; }
+
+/* the logo stands on the page: a soft shadow under the bottom tile, in the tile's own diamond shape */
+.logo-stand { position: relative; display: inline-block; isolation: isolate; margin-bottom: 10px; }
+.logo-stand img { position: relative; z-index: 1; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.22)); }
+.logo-stand::before {
+  content: ''; position: absolute; z-index: 0; left: 50%; bottom: 8%; width: 66%; aspect-ratio: 1;
+  background: rgba(0, 0, 0, 0.42); border-radius: 8%; filter: blur(9px);
+  transform: translate(-50%, 50%) scaleY(0.58) rotate(45deg);
+}
+:root:not(.light) .logo-stand::before { background: rgba(0, 0, 0, 0.9); }
+:root:not(.light) .logo-stand img { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.7)); }
+.brand img { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3)); }
 .home-hero h1 { font-size: 36px; }
 .home-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.home-card { display: flex; flex-direction: column; gap: 8px; padding: 24px; color: var(--t2); text-decoration: none; min-height: 196px; transition: border-color 0.15s, background 0.15s; }
-.home-card:hover { border-color: var(--syn); background: var(--synbg); }
-.home-card b { font-size: 22px; font-weight: 600; color: var(--t1); letter-spacing: -0.02em; margin-top: 6px; }
-.home-ic { width: 44px; height: 44px; border-radius: var(--r-control); background: var(--n700); display: inline-flex; align-items: center; justify-content: center; color: var(--t1); }
-.home-ic .ic { width: 24px; height: 24px; }
-.home-meta { margin-top: auto; font-size: 13.5px; color: var(--t3); }
+.home-card {
+  display: flex; align-items: center; justify-content: center; min-height: 150px; padding: 24px;
+  color: var(--t1); text-decoration: none; font-size: 24px; font-weight: 600; letter-spacing: 0.12em;
+}
+.home-card:hover { border-color: var(--syn); background: var(--synbg); color: var(--syn); }
 .home-recent { display: flex; flex-direction: column; gap: 10px; }
 .list { display: flex; flex-direction: column; overflow: hidden; }
 a.zli { color: inherit; text-decoration: none; }
@@ -376,5 +386,23 @@ a.zli:hover { background: var(--synbg); }
 a.zli:hover b { color: var(--syn); }
 @media (max-width: 640px) {
   .home-cards { grid-template-columns: 1fr; }
-  .home-card { min-height: 0; }
+  .home-card { min-height: 110px; }
+}
+
+/* LEMMA's press: every button grows to 103 % under the pointer and shrinks to 97 % when pressed. Through `scale`,
+   so a button's own transform stays. Not rows, list items, menus, segmented options or switches. `--zpress` is not
+   inherited, so a row's hover never grows a button inside it. */
+@property --zpress { syntax: '<number> | none'; inherits: false; initial-value: none; }
+:where(body :is(button, [role='button'], a.zb, a.home-card, a.proj-card):not(
+  :disabled, [aria-disabled='true'], .zli, .side-hit, .zsegb, .zsw, .choice,
+  [role^='menuitem'], [role='option'], [role='tab'], [role='switch'],
+  [role='menu'] *, [role='listbox'] *, .side *
+)) {
+  scale: var(--zpress);
+  transition: scale 0.14s ease, background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+:where(body) :where(button, [role='button'], a):hover { --zpress: 1.03; }
+:where(body) :where(button, [role='button'], a):active { --zpress: 0.97; }
+@media (prefers-reduced-motion: reduce) {
+  :where(body) :where(button, [role='button'], a) { --zpress: none !important; }
 }

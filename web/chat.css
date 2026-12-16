@@ -222,7 +222,6 @@
 .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; }
 .empty .composer-wrap { width: 100%; padding: 0; }
 .empty-h { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.empty-h img { border-radius: 18px; }
 .empty-h h1 { font-size: 30px; }
 .starters { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 800px; }
 

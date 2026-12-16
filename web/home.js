@@ -5,13 +5,6 @@ wireTheme();
 
 (async () => {
   try {
-    const s = await api('/api/infer/state');
-    const n = s.models.length;
-    const rt = s.runtime;
-    $('inferMeta').textContent = rt.state === 'ready' ? `Loaded: ${rt.model.split(/[\\/]/).pop()}`
-      : !s.server_found ? 'Set up llama.cpp first' : n ? `${n} model${n === 1 ? '' : 's'}` : 'No models yet';
-    const j = await api('/api/state');
-    $('quantMeta').textContent = j.job && j.job.state === 'running' ? 'Running' : j.tools.bin ? 'Ready' : 'Set up llama.cpp first';
     const { chats } = await api('/api/chats');
     const list = $('recentList');
     for (const c of chats.filter((c) => c.title).slice(0, 5)) {
@@ -24,6 +17,6 @@ wireTheme();
     }
     $('recent').hidden = !list.children.length;
   } catch (e) {
-    $('inferMeta').textContent = '';
+    /* no recent chats to show */
   }
 })();

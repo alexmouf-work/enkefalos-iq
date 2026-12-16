@@ -437,8 +437,10 @@ function chatScaffold(empty) {
     const e = el('div', 'empty');
     const h = el('div', 'empty-h');
     const img = el('img');
-    img.src = '/logo-128.png'; img.width = 72; img.height = 72; img.alt = '';
-    h.append(img, el('h1', null, S.draftProject ? S.draftProject.name : 'New chat'));
+    img.src = '/logo-256.png'; img.srcset = '/logo-256.png 1x, /logo-512.png 2x'; img.width = 96; img.height = 96; img.alt = '';
+    const stand = el('span', 'logo-stand');
+    stand.append(img);
+    h.append(stand, el('h1', null, S.draftProject ? S.draftProject.name : 'New chat'));
     e.append(h, comp);
     view.append(e);
   } else {

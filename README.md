@@ -41,7 +41,7 @@ pip install -r C:\llama.cpp\src\requirements.txt
 python app.py
 ```
 
-7. The app opens at its home page. Choose **Infer** or **Quantize**.
+7. The app opens at its home page. Choose **INFER** or **QUANTIZE**.
 8. Open Settings (the three dots). Set the llama.cpp programs folder. For Infer, also set your models folder.
 
 On macOS and Linux, the steps are the same. Use the llama.cpp release for your system, or build it from the source.
