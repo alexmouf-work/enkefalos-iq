@@ -121,7 +121,9 @@ jobs:
           python -c "from quantizer import updater; v = updater.latest_version(); assert v, 'no version found'; print('newest published:', v)"
           if ($LASTEXITCODE -ne 0) { throw "the updater cannot read the newest release" }
           # the way the app updates itself: install over it with /update=1, then open it again
-          Start-Process -FilePath installer\Enkefalos-IQ-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/update=1","/relaunch=1" -Wait
+          # wait for the installer only: Start-Process -Wait would also wait for the app it opens again
+          $setup = Start-Process -FilePath installer\Enkefalos-IQ-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/update=1","/relaunch=1" -PassThru
+          if (-not $setup.WaitForExit(300000)) { throw "the update install did not finish in 5 minutes" }
           Start-Sleep -Seconds 8
           $p = Get-Process -Name "Enkefalos IQ" -ErrorAction SilentlyContinue
           if (-not $p) { throw "the update did not open the app again" }
