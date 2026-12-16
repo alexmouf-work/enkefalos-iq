@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import shutil
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -176,6 +177,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._install_update()
             if path == "/api/start":
                 return self._start(body)
+            if path == "/api/saved":
+                return self._saved(body)
+            if path == "/api/saved/discard":
+                return self._discard(body)
             if path == "/api/cancel":
                 job = self.state.job
                 if job and job.state == "running":
@@ -243,6 +248,30 @@ class Handler(BaseHTTPRequestHandler):
         user = str(who.get("name") or "")
         system.save_settings({"hf_token": token, "hf_user": user})
         return self._json({"user": user})
+
+    def _plan_job(self, body: dict) -> "jobs.Job | None":
+        """The job these settings would start (not started), when its model was inspected and a folder is set."""
+        opts = jobs.Options.from_dict(body)
+        info = self.state.last_info.get(opts.source)
+        if info is None or not opts.output_dir or not Path(opts.output_dir).expanduser().is_absolute():
+            return None
+        return jobs.Job(opts, info, system.load_settings(), demo=self.state.demo)
+
+    def _saved(self, body: dict) -> None:
+        """What an earlier run of this model, into this folder, left to carry on from."""
+        job = self._plan_job(body)
+        return self._json({"saved": job.saved_summary() if job else None})
+
+    def _discard(self, body: dict) -> None:
+        job = self._plan_job(body)
+        if job is None:
+            return self._error("Nothing saved for this model and folder.")
+        running = self.state.job
+        if running and running.state == "running" and running.work_dir == job.work_dir:
+            return self._error("This model is being quantized now.", 409)
+        if job.work_dir.name.startswith(".enkefalos-work-") and job.work_dir.is_dir():
+            shutil.rmtree(job.work_dir, ignore_errors=True)
+        return self._json({"ok": True})
 
     def _start(self, body: dict) -> None:
         with self.state.lock:

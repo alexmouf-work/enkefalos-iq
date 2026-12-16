@@ -119,6 +119,11 @@
         </div>
       </div>
 
+      <div class="notice zcard saved-box" id="savedBox" hidden>
+        <div class="notice-t"><b id="savedTitle"></b><span class="zq" id="savedText"></span></div>
+        <button class="zb" type="button" id="savedDiscard">Discard</button>
+      </div>
+
       <div class="go-row">
         <p class="err" id="startErr" role="alert" hidden></p>
         <span class="zq" id="goHint"></span>
@@ -160,6 +165,7 @@
         <div class="result-n" id="resultNums"></div>
       </div>
       <p class="err big-err" id="runErr" role="alert" hidden></p>
+      <p class="zq run-note" id="runNote" hidden></p>
 
       <details class="log zcard">
         <summary>Details</summary>

@@ -392,23 +392,81 @@ function refreshStart() {
   }
   $('goHint').textContent = hint;
   $('startBtn').disabled = !ok;
+  refreshSaved();
 }
+
+function startBody() {
+  return {
+    source: currentSource(),
+    output_dir: $('outDir').value.trim(),
+    mode: ui.mode,
+    type: ui.type,
+    size_gb: ui.mode === 'size' ? parseFloat($('sizeGb').value) : null,
+    imatrix: ui.imatrix,
+    calibration: ui.calibration,
+    chunks: parseInt($('chunks').value, 10) || 128,
+    keep_work: ui.keep,
+  };
+}
+
+// ---- progress saved by an earlier run of the same model into the same folder ----------------------
+
+const LAST = { failed: 'stopped with an error', cancelled: 'was cancelled', running: 'was interrupted' };
+
+function refreshSaved() {
+  clearTimeout(ui.savedTimer);
+  ui.savedTimer = setTimeout(async () => {
+    const box = $('savedBox');
+    if (!ui.model || !$('outDir').value.trim()) { box.hidden = true; ui.saved = null; return renderGo(); }
+    try {
+      const r = await api('/api/saved', startBody());
+      ui.saved = r.saved;
+    } catch (e) {
+      ui.saved = null;
+    }
+    const s = ui.saved;
+    box.hidden = !s;
+    if (s) {
+      $('savedTitle').textContent = s.next ? `Carries on from ${s.next}` : 'Saved from an earlier run';
+      const parts = [];
+      if (s.last && s.last.title && LAST[s.last.state]) parts.push(`The last run ${LAST[s.last.state]} at ${s.last.title}.`);
+      if (s.saved.length) parts.push(`Saved: ${s.saved.join(', ')}.`);
+      else if (s.last && s.last.stage === 'download') parts.push('The download carries on where it stopped.');
+      parts.push(`${fmtBytes(s.bytes) || 'Nothing'} kept in ${s.work_dir}`);
+      $('savedText').textContent = parts.join(' ');
+      const d = $('savedDiscard');
+      d.textContent = 'Discard';
+      d.classList.remove('danger');
+    }
+    renderGo();
+  }, 250);
+}
+
+function renderGo() {
+  $('startBtn').textContent = ui.saved ? 'Continue' : 'Quantize';
+}
+
+$('savedDiscard').addEventListener('click', async () => {
+  const d = $('savedDiscard');
+  if (!d.classList.contains('danger')) {
+    d.textContent = 'Discard now';
+    d.classList.add('danger');
+    setTimeout(() => { d.textContent = 'Discard'; d.classList.remove('danger'); }, 4000);
+    return;
+  }
+  try {
+    await api('/api/saved/discard', startBody());
+  } catch (e) {
+    flash($('startErr'), e.message);
+  }
+  refreshSaved();
+});
 
 $('startBtn').addEventListener('click', async () => {
   $('startErr').hidden = true;
   $('startBtn').disabled = true;
   try {
-    const r = await api('/api/start', {
-      source: currentSource(),
-      output_dir: $('outDir').value.trim(),
-      mode: ui.mode,
-      type: ui.type,
-      size_gb: ui.mode === 'size' ? parseFloat($('sizeGb').value) : null,
-      imatrix: ui.imatrix,
-      calibration: ui.calibration,
-      chunks: parseInt($('chunks').value, 10) || 128,
-      keep_work: ui.keep,
-    });
+    const r = await api('/api/start', startBody());
     showRun(r.job);
   } catch (e) {
     flash($('startErr'), e.message);
@@ -511,6 +569,9 @@ function renderJob(j) {
   }
   $('runErr').hidden = j.state !== 'failed';
   if (j.state === 'failed') $('runErr').textContent = j.error || 'It stopped.';
+  const stopped = j.state === 'failed' || j.state === 'cancelled';
+  $('runNote').hidden = !stopped || j.demo;
+  if (stopped) $('runNote').textContent = `What finished is saved in ${j.work_dir}. Start the same model into the same folder to carry on.`;
 
   $('cancelBtn').hidden = j.state !== 'running';
   $('againBtn').hidden = j.state === 'running';
@@ -525,13 +586,14 @@ function renderStages(stages) {
     const row = el('div', `stage ${s.state}`);
     const icon = el('span', 'st-i');
     if (s.state === 'running') icon.append(loader());
-    else if (s.state === 'done') icon.append(tick());
+    else if (s.state === 'done' || s.state === 'skipped') icon.append(tick());
     else if (s.state === 'failed') icon.append(cross());
     else icon.append(el('span', 'st-dot'));
     const title = el('div', 'st-t');
     title.append(el('b', null, s.title));
     if (s.state === 'running' && s.phase) title.append(el('span', 't', s.phase));
     if (s.state === 'cancelled') title.append(el('span', 't', 'Cancelled'));
+    if (s.state === 'skipped') title.append(el('span', 't', 'Saved earlier'));
     let right = '';
     if (s.state === 'done') right = fmtClock(s.elapsed);
     else if (s.state === 'running') right = s.left != null ? `${fmtClock(s.elapsed)} · ${fmtShortLeft(s.left)} left` : fmtClock(s.elapsed);

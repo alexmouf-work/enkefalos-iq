@@ -50,7 +50,7 @@
       if (pct !== null) meter.firstChild.style.width = `${pct}%`;
       go.hidden = true;
     } else {
-      t.textContent = `Enkefalos IQ ${u.latest} is ready. It installs when you close the app, or now.`;
+      t.textContent = `Version ${u.latest} is ready. It installs when you close the app.`;
       meter.hidden = true;
       go.hidden = false;
     }

@@ -435,3 +435,9 @@ a.zli:hover b { color: var(--syn); }
 .upd-meter i { display: block; height: 100%; width: 0; background: var(--meter); transition: width 0.4s ease; }
 .upd .zb { height: 34px; padding: 0 14px; font-size: 13.5px; }
 .upd .zb[hidden] { display: none; }
+
+/* ---- saved progress (quantize) ---- */
+.saved-box { margin-top: 4px; }
+.saved-box .zq { overflow-wrap: anywhere; }
+.stage.skipped .st-t b { color: var(--t2); }
+.run-note { margin: 0; overflow-wrap: anywhere; }

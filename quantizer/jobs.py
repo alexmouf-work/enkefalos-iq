@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import collections
+import hashlib
+import json
 import logging
 import math
 import os
@@ -23,6 +25,41 @@ log = logging.getLogger("quantizer.jobs")
 ROOT = bundle.ROOT
 DEFAULT_CALIBRATION = ROOT / "calibration" / "default.txt"
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+CHECKPOINT = "progress.json"   # in the working folder: the stages finished, and where the last run stopped
+JOB_LOG = "job.log"
+
+
+def work_dir_for(out_dir: Path, source: str, name: str) -> Path:
+    """The working folder of a model in an output folder. The same model always gets the same folder, so a
+    stopped job started again finds what it saved."""
+    key = source.strip()
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", key):            # a path, not a Hugging Face id
+        key = os.path.normcase(os.path.abspath(os.path.expanduser(key)))
+    digest = hashlib.sha1(key.lower().encode("utf-8")).hexdigest()[:8]
+    return out_dir / f".enkefalos-work-{name}-{digest}"
+
+
+def read_checkpoint(work_dir: Path, source: str) -> dict:
+    try:
+        data = json.loads((work_dir / CHECKPOINT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("source", "").strip() != source.strip():
+        return {}
+    return data
+
+
+def _folder_bytes(path: Path) -> int:
+    total = 0
+    for dp, _, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(dp, f))
+            except OSError:
+                pass
+    return total
 
 
 # Precisions for the measuring copy, best first. The importance matrix is measured on the best that fits.
@@ -125,7 +162,7 @@ class Job:
         self.cancelled = threading.Event()
         self.measured: dict[str, float] = {}       # kind -> rate seen in this job
         self.out_dir = Path(os.path.expanduser(options.output_dir))
-        self.work_dir = self.out_dir / f".quantizer-work-{self.id}"
+        self.work_dir = work_dir_for(self.out_dir, options.source, info.name)
         self.output_path: Path | None = None
         self.output_bytes: int | None = None
         self.model_gguf: Path | None = None        # the GGUF that is quantized
@@ -135,6 +172,8 @@ class Job:
         self.elements: int | None = info.params
         self._shown = 0.0                          # the bar never moves back
         self.stages = self._plan()
+        self.saved = read_checkpoint(self.work_dir, options.source)   # what an earlier run finished
+        self._use_saved()
         self.thread = threading.Thread(target=self._run, name=f"job-{self.id}", daemon=True)
 
     # ---- planning ---------------------------------------------------------------------------------
@@ -161,13 +200,15 @@ class Job:
         return st
 
     def needed_bytes(self) -> int:
+        """Free disk the rest of the job needs: what is saved from an earlier run is already on the disk."""
         params = self.info.params or 0
+        todo = {s.key for s in self.stages if s.state != "skipped"}
         need = 0
-        if self.info.kind == "hf":
-            need += self.info.bytes
-        if self.info.kind in ("hf", "safetensors"):
+        if "download" in todo:
+            need += max(self.info.bytes - _folder_bytes(self.work_dir / "download"), 0)
+        if "convert" in todo:
             need += params * 2
-        if any(s.key == "copy" for s in self.stages):
+        if "copy" in todo:
             need += presets.estimate_bytes(params, presets.BY_TYPE[self.measure_type].bpw)
         need += self.expected_output_bytes() or 0
         return need
@@ -244,6 +285,10 @@ class Job:
             for stage in self.stages:
                 if self.cancelled.is_set():
                     break
+                if stage.state == "skipped":
+                    self._say(f"— {stage.title}: saved from an earlier run")
+                    continue
+                self._checkpoint(last={"stage": stage.key, "title": stage.title, "state": "running"})
                 with self.lock:
                     stage.state = "running"
                     stage.phase = "Starting"
@@ -259,6 +304,8 @@ class Job:
                         break
                     stage.state = "done"
                     stage.ended = time.monotonic()
+                self._stage_saved(stage)
+                with self.lock:
                     if stage.total:
                         stage.done = stage.total
                     r = stage.done / max(stage.elapsed(stage.ended), 1e-3)
@@ -281,12 +328,16 @@ class Job:
             self._fail(f"{type(e).__name__}: {e}")
         finally:
             self.ended = time.monotonic()
+            if self.state != "done":
+                where = next((s for s in self.stages if s.state in ("failed", "cancelled")), None)
+                self._checkpoint(last={"stage": where.key if where else None,
+                                       "title": where.title if where else None,
+                                       "state": self.state, "error": self.error})
             if self.state == "failed":
                 log.error("job %s failed: %s\n%s", self.id, self.error, "\n".join(list(self.log)[-40:]))
             else:
                 log.info("job %s %s", self.id, self.state)
-            if self.state != "done" or not self.options.keep_work:
-                self._cleanup(partial=self.state != "done")
+            self._cleanup(partial=self.state != "done")
 
     def _fail(self, message: str) -> None:
         with self.lock:
@@ -304,13 +355,122 @@ class Job:
                     s.ended = time.monotonic()
 
     def _cleanup(self, partial: bool) -> None:
+        """Finished: remove the working folder (unless asked to keep it). Stopped: keep what later stages can
+        start from, and remove half-written files, so the same job started again carries on."""
         if partial and self.output_path and self.output_path.exists() and self.state != "done":
             try:
                 self.output_path.unlink()
             except OSError:
                 pass
-        if self.work_dir.exists() and (partial or not self.options.keep_work):
-            shutil.rmtree(self.work_dir, ignore_errors=True)
+        if not self.work_dir.exists():
+            return
+        if not partial:
+            if not self.options.keep_work:
+                shutil.rmtree(self.work_dir, ignore_errors=True)
+            return
+        keep = {CHECKPOINT, JOB_LOG, "download"} | {Path(e["path"]).name for e in self._saved_entries()}
+        for f in self.work_dir.iterdir():
+            if f.name not in keep:
+                try:
+                    shutil.rmtree(f) if f.is_dir() else f.unlink()
+                except OSError:
+                    pass
+
+    # ---- saved progress ---------------------------------------------------------------------------
+
+    def _saved_entries(self) -> list[dict]:
+        return [e for e in (self.saved.get("stages") or {}).values() if isinstance(e, dict) and e.get("path")]
+
+    def _saved_ok(self, stage: Stage) -> bool:
+        """True when an earlier run finished this stage with what this job needs, and its file is still there."""
+        e = (self.saved.get("stages") or {}).get(stage.key)
+        if not isinstance(e, dict) or not e.get("done"):
+            return False
+        path = self.work_dir / str(e.get("path", ""))
+        if stage.key == "download":
+            return path.is_dir()
+        if not path.is_file() or path.stat().st_size != e.get("bytes"):
+            return False
+        if stage.key == "copy":
+            return e.get("type") == self.measure_type
+        if stage.key == "imatrix":
+            on = f"copy:{self.measure_type}" if any(s.key == "copy" for s in self.stages) else "model"
+            return (e.get("chunks") == self.options.chunks and e.get("calibration") == self.options.calibration
+                    and e.get("measured_on") == on)
+        return stage.key == "convert"
+
+    def _use_saved(self) -> None:
+        """Mark the stages an earlier run finished as skipped, in order: a stage redone makes the later ones stale."""
+        stages = self.saved.get("stages") or {}
+        convert = next((s for s in self.stages if s.key == "convert"), None)
+        converted = convert is not None and self._saved_ok(convert)
+        for stage in self.stages:
+            if stage.key == "download" and converted:
+                # the converted model replaces the download, which was removed to free its space
+                stage.state, stage.phase = "skipped", "Saved from an earlier run"
+                continue
+            if stage.key not in ("download", "convert", "copy", "imatrix") or not self._saved_ok(stage):
+                break
+            e = stages[stage.key]
+            path = self.work_dir / e["path"]
+            stage.state, stage.phase = "skipped", "Saved from an earlier run"
+            if stage.key == "download":
+                self._downloaded = path
+            elif stage.key == "convert":
+                self.model_gguf = path
+                self.elements = e.get("elements") or self.elements
+            elif stage.key == "copy":
+                self.measure_gguf = path
+            elif stage.key == "imatrix":
+                self.imatrix_path = path
+
+    def _stage_saved(self, stage: Stage) -> None:
+        """Write down a finished stage, so a later run can start after it."""
+        e: dict = {"done": True, "at": time.time()}
+        if stage.key == "download" and getattr(self, "_downloaded", None):
+            e["path"] = "download"
+        elif stage.key == "convert" and self.model_gguf:
+            e.update(path=self.model_gguf.name, bytes=self.model_gguf.stat().st_size, elements=self.elements)
+        elif stage.key == "copy" and self.measure_gguf:
+            e.update(path=self.measure_gguf.name, bytes=self.measure_gguf.stat().st_size, type=self.measure_type)
+        elif stage.key == "imatrix" and self.imatrix_path and self.imatrix_path.is_file():
+            e.update(path=self.imatrix_path.name, bytes=self.imatrix_path.stat().st_size,
+                     chunks=self.options.chunks, calibration=self.options.calibration,
+                     measured_on=f"copy:{self.measure_type}" if self.measure_gguf else "model")
+        else:
+            return
+        self.saved.setdefault("stages", {})[stage.key] = e
+        self._checkpoint()
+        if stage.key == "convert":
+            # the converted GGUF replaces the download: free its space now
+            shutil.rmtree(self.work_dir / "download", ignore_errors=True)
+
+    def _checkpoint(self, last: dict | None = None) -> None:
+        if self.demo:
+            return
+        if last is not None:
+            self.saved["last"] = {**last, "at": time.time()}
+        self.saved.update(source=self.options.source, name=self.info.name, updated=time.time())
+        try:
+            self.work_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.work_dir / (CHECKPOINT + ".tmp")
+            tmp.write_text(json.dumps(self.saved, indent=1), encoding="utf-8")
+            os.replace(tmp, self.work_dir / CHECKPOINT)
+            with self.lock:
+                text = "\n".join(self.log)
+            (self.work_dir / JOB_LOG).write_text(text + "\n", encoding="utf-8")
+        except OSError as e:
+            log.warning("could not save progress in %s: %s", self.work_dir, e)
+
+    def saved_summary(self) -> dict | None:
+        """What an earlier run left for this job, for the setup page; None when nothing."""
+        skipped = [s.title for s in self.stages if s.state == "skipped"]
+        last = self.saved.get("last")
+        if not skipped and not last:
+            return None
+        nxt = next((s.title for s in self.stages if s.state != "skipped"), None)
+        return {"saved": skipped, "next": nxt, "last": last, "work_dir": str(self.work_dir),
+                "bytes": _folder_bytes(self.work_dir)}
 
     def _exec(self, stage: Stage, cmd: list[str], parser: parsers.Parser, extra_env: dict | None = None) -> None:
         self._say("$ " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
@@ -549,6 +709,8 @@ class Job:
                 "options": self.options.__dict__,
                 "output": {"path": str(self.output_path) if self.output_path else None, "bytes": self.output_bytes,
                            "expected": self.expected_output_bytes()},
+                "work_dir": str(self.work_dir),
+                "resumed": [s.key for s in self.stages if s.state == "skipped"],
             }
 
 

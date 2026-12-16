@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from quantizer import jobs, modelinfo
 
@@ -49,7 +50,7 @@ class EndToEndTest(unittest.TestCase):
         r = self.run_job({"mode": "size", "size_gb": round(target, 3), "imatrix": True, "chunks": 8})
         self.assertLess(r["bytes"], info.bytes)
 
-    def test_cancel_removes_everything(self):
+    def test_cancel_keeps_progress(self):
         with tempfile.TemporaryDirectory() as out:
             o = jobs.Options.from_dict({"source": MODEL, "output_dir": out, "type": "Q8_0", "imatrix": True,
                                         "chunks": 64})
@@ -59,8 +60,37 @@ class EndToEndTest(unittest.TestCase):
             j.cancel()
             j.thread.join(60)
             self.assertEqual(j.state, "cancelled")
-            self.assertEqual(list(Path(out).iterdir()), [])
+            self.assertEqual([p.name for p in Path(out).iterdir()], [j.work_dir.name])   # no half-written output
+            saved = jobs.read_checkpoint(j.work_dir, MODEL)
+            self.assertEqual(saved["last"]["state"], "cancelled")
+            self.assertTrue((j.work_dir / jobs.JOB_LOG).is_file())
 
+    def test_failure_then_resume(self):
+        """The importance step fails; started again, the job skips the conversion and finishes."""
+        with tempfile.TemporaryDirectory() as out:
+            opts = {"source": MODEL, "output_dir": out, "type": "Q4_K_M", "imatrix": True, "chunks": 8}
+            real = jobs.tools.program
+            broken = lambda settings, name: "/nonexistent/llama-imatrix" if name == "llama-imatrix" else real(settings, name)
+            with mock.patch.object(jobs.tools, "program", side_effect=broken):
+                j = jobs.Job(jobs.Options.from_dict(opts), modelinfo.inspect(MODEL), {})
+                j.start()
+                j.thread.join(300)
+            self.assertEqual(j.state, "failed")
+            self.assertEqual(jobs.read_checkpoint(j.work_dir, MODEL)["last"]["stage"], "imatrix")
+            gguf = j.model_gguf
+            self.assertTrue(gguf.is_file(), "the converted model was kept")
+            before = gguf.stat().st_mtime_ns
+
+            again = jobs.Job(jobs.Options.from_dict(opts), modelinfo.inspect(MODEL), {})
+            self.assertEqual({s.key: s.state for s in again.stages}["convert"], "skipped")
+            again.start()
+            again.thread.join(300)
+            snap = again.snapshot()
+            self.assertEqual(snap["state"], "done", snap["error"])
+            self.assertEqual(snap["resumed"], ["convert"])
+            self.assertTrue(Path(snap["output"]["path"]).is_file())
+            self.assertFalse(again.work_dir.exists(), "a finished job removes its working folder")
+            self.assertGreater(before, 0)
 
 if __name__ == "__main__":
     unittest.main()

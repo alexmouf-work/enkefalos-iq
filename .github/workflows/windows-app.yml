@@ -49,7 +49,7 @@ jobs:
 
       - name: Unit tests on Windows (report only)
         continue-on-error: true
-        run: python -m unittest tests.test_desktop tests.test_server tests.test_parsers tests.test_progress_and_info tests.test_infer tests.test_procs tests.test_measure tests.test_updater
+        run: python -m unittest tests.test_desktop tests.test_server tests.test_parsers tests.test_progress_and_info tests.test_infer tests.test_procs tests.test_measure tests.test_updater tests.test_resume
 
       - name: Build the app (PyInstaller)
         run: python -m PyInstaller --noconfirm --clean --log-level WARN packaging/enkefalos-iq.spec
