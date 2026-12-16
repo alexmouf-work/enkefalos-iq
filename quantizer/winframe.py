@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
+import time
 
 log = logging.getLogger("quantizer.winframe")
 
@@ -87,11 +89,23 @@ def refit(window) -> None:
 
 
 def begin(window, what: str) -> None:
-    """Hand the mouse to Windows: `what` is "move" or an edge (n, s, e, w, ne, nw, se, sw)."""
+    """Moving hands the mouse to Windows (its own move and Snap). Resizing from an edge (n, s, e, w, ne, nw, se,
+    sw) follows the mouse here: Windows sizes only windows with a sizing border, which a frameless one lacks."""
     hit = HIT.get(what)
     if hit is None:
         return
     form = window.native
+    if what != "move":
+        sizes = {}
+
+        def read():
+            sizes["min"] = (form.MinimumSize.Width, form.MinimumSize.Height)
+            sizes["hwnd"] = _hwnd(form)
+
+        _on_ui(form, read)
+        threading.Thread(target=_follow, args=(sizes["hwnd"], what, sizes["min"]), daemon=True,
+                         name="resize").start()
+        return
 
     def go():
         u = _user32()
@@ -99,6 +113,43 @@ def begin(window, what: str) -> None:
         u.SendMessageW(_hwnd(form), WM_NCLBUTTONDOWN, hit, 0)
 
     _on_ui(form, go)
+
+
+def new_rect(start: tuple[int, int, int, int], edge: str, dx: int, dy: int,
+             min_size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """The window's rectangle (left, top, right, bottom) after its `edge` has moved by (dx, dy)."""
+    left, top, right, bottom = start
+    mw, mh = min_size
+    if "w" in edge:
+        left = min(left + dx, right - mw)
+    if "e" in edge:
+        right = max(right + dx, left + mw)
+    if "n" in edge:
+        top = min(top + dy, bottom - mh)
+    if "s" in edge:
+        bottom = max(bottom + dy, top + mh)
+    return left, top, right, bottom
+
+
+def _follow(hwnd: int, edge: str, min_size: tuple[int, int]) -> None:
+    """While the mouse button stays down, move the window's edge with the pointer."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    button = 0x02 if u.GetSystemMetrics(23) else 0x01     # SM_SWAPBUTTON: the primary button is the right one
+    pt, r = wintypes.POINT(), wintypes.RECT()
+    u.GetCursorPos(ctypes.byref(pt))
+    u.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+    x0, y0, start = pt.x, pt.y, (r.left, r.top, r.right, r.bottom)
+    last = start
+    flags = 0x0004 | 0x0010                                # SWP_NOZORDER | SWP_NOACTIVATE
+    while u.GetAsyncKeyState(button) & 0x8000:
+        u.GetCursorPos(ctypes.byref(pt))
+        rect = new_rect(start, edge, pt.x - x0, pt.y - y0, min_size)
+        if rect != last:
+            u.SetWindowPos(wintypes.HWND(hwnd), None, rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1], flags)
+            last = rect
+        time.sleep(1 / 120)
 
 
 def is_maximized(window) -> bool:

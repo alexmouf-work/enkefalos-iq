@@ -221,3 +221,14 @@ class WindowSize(unittest.TestCase):
         self.assertEqual(winframe.centred((942, 662), (0, 0, 1024, 720)), (41, 29))
         self.assertEqual(winframe.centred((800, 600), (48, 0, 1872, 1040)), (584, 220))   # taskbar on the left
         self.assertEqual(winframe.centred((800, 600), None), (None, None))
+
+
+class EdgeResize(unittest.TestCase):
+    def test_edges(self):
+        from quantizer.winframe import new_rect
+        r = (100, 100, 900, 700)
+        self.assertEqual(new_rect(r, "se", 50, 30, (400, 300)), (100, 100, 950, 730))
+        self.assertEqual(new_rect(r, "nw", -20, -10, (400, 300)), (80, 90, 900, 700))
+        self.assertEqual(new_rect(r, "e", -600, 0, (400, 300)), (100, 100, 500, 700))     # not below the smallest size
+        self.assertEqual(new_rect(r, "n", 0, 500, (400, 300)), (100, 400, 900, 700))
+        self.assertEqual(new_rect(r, "s", 0, 0, (400, 300)), r)

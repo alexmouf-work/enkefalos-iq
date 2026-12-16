@@ -170,12 +170,17 @@ def main() -> int:
     time.sleep(0.5)
 
     # close
+    print(f"      before close: rect {rect(hwnd)}, minimised {bool(user32.IsIconic(hwnd))}, "
+          f"foreground {user32.GetForegroundWindow() == hwnd}", flush=True)
+    shot(shots, "before-close")
     click(rect(hwnd)[2] - int(23 * s), bar_y(), 0.5)
     try:
         proc.wait(20)
         check("close button closes the app", True)
     except subprocess.TimeoutExpired:
-        check("close button closes the app", False)
+        check("close button closes the app", False,
+              f"window still there: {bool(user32.IsWindow(hwnd))}, visible {bool(user32.IsWindowVisible(hwnd))}")
+        shot(shots, "after-close")
         proc.kill()
     print("window checks: " + ("all passed" if not failures else f"{len(failures)} failed: {', '.join(failures)}"))
     return 1 if failures else 0
