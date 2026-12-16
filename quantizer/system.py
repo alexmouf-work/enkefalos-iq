@@ -1,0 +1,120 @@
+"""The computer: memory, free disk, opening a folder, the settings file, the native file dialogs."""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SETTINGS_DIR = Path(os.environ.get("QUANTIZER_HOME", Path.home() / ".quantizer"))
+SETTINGS_FILE = SETTINGS_DIR / "settings.json"
+LOG_FILE = SETTINGS_DIR / "quantizer.log"
+
+
+def total_ram() -> int | None:
+    try:
+        if sys.platform == "win32":
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("sullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            st = MEMORYSTATUSEX()
+            st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+            return int(st.ullTotalPhys)
+        if sys.platform == "darwin":
+            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5)
+            return int(out.stdout.strip())
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:
+        return None
+    return None
+
+
+def free_disk(path: str | Path) -> int | None:
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return shutil.disk_usage(p).free
+    except OSError:
+        return None
+
+
+def open_folder(path: str | Path) -> None:
+    p = Path(path)
+    if p.is_file():
+        p = p.parent
+    if sys.platform == "win32":
+        os.startfile(str(p))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(p)])
+    else:
+        subprocess.Popen(["xdg-open", str(p)])
+
+
+def describe() -> dict:
+    return {"os": platform.system(), "ram": total_ram(), "python": sys.version.split()[0]}
+
+
+SETTING_KEYS = ("llama_bin", "llama_src", "last_output", "theme")
+
+
+def _clean(values) -> dict:
+    """Keep known keys with plain values; a hand-edited or damaged file cannot break the app."""
+    if not isinstance(values, dict):
+        return {}
+    return {k: str(v).strip()[:4096] for k, v in values.items()
+            if k in SETTING_KEYS and isinstance(v, (str, int, float)) and not isinstance(v, bool)}
+
+
+def load_settings() -> dict:
+    try:
+        return _clean(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(values: dict) -> dict:
+    current = load_settings()
+    current.update(_clean(values))
+    SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
+    return current
+
+
+# The dialog runs in its own process: tkinter wants the main thread, and the server has none to give.
+_DIALOG = r"""
+import sys, tkinter as tk
+from tkinter import filedialog
+kind, start = sys.argv[1], sys.argv[2] or None
+root = tk.Tk(); root.withdraw(); root.attributes('-topmost', True)
+if kind == 'folder':
+    p = filedialog.askdirectory(initialdir=start, mustexist=False)
+else:
+    p = filedialog.askopenfilename(initialdir=start,
+        filetypes=[('Models', '*.gguf *.safetensors'), ('Text', '*.txt'), ('All files', '*.*')])
+print(p or '', end='')
+"""
+
+
+def pick(kind: str, start: str = "") -> str | None:
+    """Show the system's folder or file dialog. Returns the path, '' when closed, None when there is none."""
+    try:
+        out = subprocess.run([sys.executable, "-c", _DIALOG, kind, start or ""], capture_output=True, text=True,
+                             timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.strip()

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantizer</title>
+<link rel="icon" href="/mark.png">
+<link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand"><img src="/mark.png" alt="" width="28" height="28"><span>Quantizer</span></div>
+    <div class="top-r">
+      <button class="zb zib" id="themeBtn" type="button" aria-label="Switch to dark mode" title="Switch to dark mode">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      </button>
+      <button class="zb zib" id="settingsBtn" type="button" aria-label="Settings" title="Settings">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="sheet">
+    <!-- setup -->
+    <section id="setup" class="col">
+      <h1>Quantize a model</h1>
+
+      <div class="notice zcard" id="toolsNotice" hidden>
+        <div class="notice-t"><b id="toolsTitle">llama.cpp not found</b><span class="zq" id="toolsText"></span></div>
+        <button class="zb" type="button" data-open-settings>Settings</button>
+      </div>
+
+      <div class="zsec">
+        <h2>Model</h2>
+        <div class="zcard pad">
+          <div class="zseg" role="tablist" aria-label="Where the model is">
+            <button class="zsegb on" type="button" data-src="local" role="tab" aria-selected="true">On this computer</button>
+            <button class="zsegb" type="button" data-src="hf" role="tab" aria-selected="false">Hugging Face</button>
+          </div>
+          <div class="field-row" id="localRow">
+            <input class="zin" id="sourceLocal" type="text" spellcheck="false" autocomplete="off"
+                   placeholder="Paste the path to a model folder or .gguf file">
+            <button class="zb" type="button" id="pickFolder">Folder…</button>
+            <button class="zb" type="button" id="pickFile">File…</button>
+          </div>
+          <div class="field-row" id="hfRow" hidden>
+            <input class="zin" id="sourceHf" type="text" spellcheck="false" autocomplete="off" placeholder="owner/model-name">
+            <button class="zb" type="button" id="hfCheck">Check</button>
+          </div>
+          <div class="model" id="model" hidden>
+            <div class="model-h"><b id="modelName"></b><span class="loader-sm" id="modelLoading" hidden></span></div>
+            <div class="tags" id="modelTags"></div>
+            <ul class="notes" id="modelNotes"></ul>
+          </div>
+          <p class="err" id="modelErr" role="alert" hidden></p>
+        </div>
+      </div>
+
+      <div class="zsec">
+        <h2>Size</h2>
+        <div class="zcard pad">
+          <div class="zseg" role="tablist" aria-label="How to choose the size">
+            <button class="zsegb on" type="button" data-mode="type" role="tab" aria-selected="true">Precision</button>
+            <button class="zsegb" type="button" data-mode="size" role="tab" aria-selected="false">Target size</button>
+          </div>
+          <div id="typeList" class="choices" role="radiogroup" aria-label="Precision"></div>
+          <div id="sizeBox" class="size-box" hidden>
+            <label class="size-in"><input class="zin num" id="sizeGb" type="number" min="0.1" step="0.1" inputmode="decimal"><span>GB</span></label>
+            <span class="zq" id="sizeHint"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="zsec">
+        <h2>Quality</h2>
+        <div class="zcard">
+          <div class="zli">
+            <div class="zli-t"><b>Importance matrix</b><span>Measures which weights matter on sample text</span></div>
+            <button class="zsw on" type="button" role="switch" aria-checked="true" id="imatrixSw" aria-label="Importance matrix"><i></i></button>
+          </div>
+          <div class="zli sub" id="calibRow">
+            <div class="zli-t"><b>Sample text</b><span id="calibName">Built-in: code and English</span></div>
+            <button class="zb" type="button" id="pickCalib">Choose…</button>
+            <button class="zb" type="button" id="resetCalib" hidden>Built-in</button>
+          </div>
+          <div class="zli sub" id="chunkRow">
+            <div class="zli-t"><b>Amount</b><span>Pieces of 512 tokens</span></div>
+            <input class="zin num small" id="chunks" type="number" min="8" max="1024" step="8" value="128">
+          </div>
+        </div>
+      </div>
+
+      <div class="zsec">
+        <h2>Output</h2>
+        <div class="zcard pad">
+          <div class="field-row">
+            <input class="zin" id="outDir" type="text" spellcheck="false" autocomplete="off" placeholder="Paste the path to a folder">
+            <button class="zb" type="button" id="pickOut">Folder…</button>
+          </div>
+          <label class="check"><button class="zsw" type="button" role="switch" aria-checked="false" id="keepSw" aria-label="Keep working files"><i></i></button><span>Keep working files</span></label>
+        </div>
+      </div>
+
+      <div class="go-row">
+        <p class="err" id="startErr" role="alert" hidden></p>
+        <span class="zq" id="goHint"></span>
+        <button class="zb zbig zgo" type="button" id="startBtn" disabled>Quantize</button>
+      </div>
+    </section>
+
+    <!-- progress -->
+    <section id="run" class="col" hidden>
+      <div class="run-h">
+        <div class="run-t">
+          <h1 id="runTitle">Quantizing</h1>
+          <span class="zq" id="runSub"></span>
+        </div>
+        <span class="t" id="runState"></span>
+      </div>
+
+      <div class="zcard pad hero">
+        <div class="hero-top">
+          <span class="pct" id="pct">0%</span>
+          <span class="zq" id="heroPhase"></span>
+        </div>
+        <div class="bar big" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+        <div class="stats">
+          <div><span>Time so far</span><b id="tElapsed">0:00</b></div>
+          <div><span>Time left</span><b id="tLeft">Estimating…</b></div>
+          <div><span id="tEndL">Finishes at</span><b id="tEnd">–</b></div>
+          <div><span>Output</span><b id="tOut">–</b></div>
+        </div>
+      </div>
+
+      <div class="zsec">
+        <h2>Steps</h2>
+        <div class="zcard" id="stages"></div>
+      </div>
+
+      <div class="result zcard pad" id="result" hidden>
+        <div class="result-t"><b id="resultTitle"></b><span class="zq" id="resultPath"></span></div>
+        <div class="result-n" id="resultNums"></div>
+      </div>
+      <p class="err big-err" id="runErr" role="alert" hidden></p>
+
+      <details class="log zcard">
+        <summary>Details</summary>
+        <pre id="log"></pre>
+      </details>
+
+      <div class="go-row">
+        <button class="zb" type="button" id="cancelBtn">Cancel</button>
+        <button class="zb" type="button" id="againBtn" hidden>Quantize another</button>
+        <button class="zb zbig zgo" type="button" id="openBtn" hidden>Open folder</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- settings -->
+<div class="veil" id="veil" hidden>
+  <div class="dialog zcard" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="dialog-h"><h2 id="setTitle">Settings</h2>
+      <button class="zb zib" type="button" id="closeSettings" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="set">
+      <label class="set-l" for="binDir">llama.cpp programs</label>
+      <div class="field-row"><input class="zin" id="binDir" type="text" spellcheck="false" placeholder="Folder with llama-quantize">
+        <button class="zb" type="button" data-pick-into="binDir">Folder…</button></div>
+      <p class="status" id="binStatus"></p>
+      <label class="set-l" for="srcDir">llama.cpp source</label>
+      <div class="field-row"><input class="zin" id="srcDir" type="text" spellcheck="false" placeholder="Folder with convert_hf_to_gguf.py">
+        <button class="zb" type="button" data-pick-into="srcDir">Folder…</button></div>
+      <p class="status" id="srcStatus"></p>
+      <p class="status" id="pyStatus"></p>
+      <span class="set-l">Theme</span>
+      <div class="zseg" id="themeSeg">
+        <button class="zsegb" type="button" data-theme="system">System</button>
+        <button class="zsegb" type="button" data-theme="light">Light</button>
+        <button class="zsegb" type="button" data-theme="dark">Dark</button>
+      </div>
+    </div>
+    <div class="dialog-f"><button class="zb zgo" type="button" id="saveSettings">Save</button></div>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

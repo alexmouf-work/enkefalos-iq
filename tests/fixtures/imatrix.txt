@@ -1,0 +1,18 @@
+0.00.305.279 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.346.002 I cmn          init: llama threadpool init, n_threads = 4
+0.00.346.061 I 
+0.00.346.159 I system_info: n_threads = 4 (n_threads_batch = 4) / 4 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | AMX_INT8 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.00.346.177 I compute_imatrix: tokenizing the input ..
+0.01.736.279 I compute_imatrix: tokenization took 1390.09 ms
+0.01.737.806 I compute_imatrix: computing over 20 chunks, n_ctx=512, batch_size=2048, n_seq=4
+0.03.252.625 I compute_imatrix: 1.51 seconds per pass - ETA 0.12 minutes
+[1]160327.1602,[2]156370.3969,[3]158791.9052,[4]159705.3446,[5]159204.1569,[6]158794.9217,[7]159624.7847,[8]159656.2371,
+[9]157710.8130,[10]157335.1313,[11]157210.5480,[12]158020.2423,[13]158728.3570,[14]159552.0324,[15]160649.9865,[16]160385.0060,
+[17]161233.8438,[18]161431.9375,[19]160873.9168,[20]161727.6553,
+Final estimate: PPL = 161727.6553 +/- 765.10957
+
+
+
+real	0m8.181s
+user	0m21.617s
+sys	0m1.039s

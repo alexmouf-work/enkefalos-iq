@@ -1,0 +1,212 @@
+"""The local web server: the page, and a small JSON interface for it. Listens on this computer only."""
+
+from __future__ import annotations
+
+import json
+import logging
+import mimetypes
+import threading
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+from . import __version__, jobs, modelinfo, presets, system, tools
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("text/javascript", ".js")
+log = logging.getLogger("quantizer")
+
+# The page needs nothing from other sites, and no other site may frame it.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                               "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+MAX_REMEMBERED = 16
+
+
+class State:
+    def __init__(self, demo: bool = False) -> None:
+        self.demo = demo
+        self.job: jobs.Job | None = None
+        self.lock = threading.Lock()
+        self.last_info: dict[str, modelinfo.ModelInfo] = {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = f"Quantizer/{__version__}"
+    state: State
+    port: int
+
+    def log_message(self, fmt, *args):  # quiet
+        pass
+
+    # ---- plumbing -------------------------------------------------------------------------------
+
+    def _host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").lower()
+        return host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+
+    def _send(self, code: int, body: bytes, ctype: str, cache: bool = False) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "max-age=3600" if cache else "no-store")
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, data, code: int = 200) -> None:
+        self._send(code, json.dumps(data).encode("utf-8"), "application/json")
+
+    def _error(self, message: str, code: int = 400) -> None:
+        self._json({"error": message}, code)
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 1_000_000:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    # ---- GET --------------------------------------------------------------------------------------
+
+    def do_HEAD(self) -> None:
+        self._error("Method not allowed", 405)
+
+    def do_GET(self) -> None:
+        if not self._host_ok():
+            return self._error("Forbidden", 403)
+        path = urlparse(self.path).path
+        if path == "/api/state":
+            return self._json(self._state())
+        if path == "/api/job":
+            job = self.state.job
+            return self._json({"job": job.snapshot() if job else None})
+        if path == "/":
+            path = "/index.html"
+        f = (WEB / path.lstrip("/")).resolve()
+        if WEB not in f.parents or not f.is_file():
+            return self._error("Not found", 404)
+        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        self._send(200, f.read_bytes(), ctype, cache=f.suffix in (".woff2", ".png"))
+
+    def _state(self) -> dict:
+        settings = system.load_settings()
+        job = self.state.job
+        return {
+            "version": __version__,
+            "demo": self.state.demo,
+            "settings": settings,
+            "tools": tools.status(settings, check_converter=True),
+            "system": system.describe(),
+            "presets": presets.as_dicts(None),
+            "job": job.snapshot() if job else None,
+        }
+
+    # ---- POST -------------------------------------------------------------------------------------
+
+    def do_POST(self) -> None:
+        # a page on another site cannot set this header without asking first, and we never answer that ask
+        if not self._host_ok() or self.headers.get("X-Quantizer") != "1":
+            return self._error("Forbidden", 403)
+        path = urlparse(self.path).path
+        body = self._body()
+        try:
+            if path == "/api/inspect":
+                return self._inspect(body)
+            if path == "/api/start":
+                return self._start(body)
+            if path == "/api/cancel":
+                job = self.state.job
+                if job and job.state == "running":
+                    job.cancel()
+                return self._json({"ok": True})
+            if path == "/api/clear":
+                with self.state.lock:
+                    if self.state.job and self.state.job.state != "running":
+                        self.state.job = None
+                return self._json({"ok": True})
+            if path == "/api/pick":
+                kind = "folder" if body.get("kind") == "folder" else "file"
+                picked = system.pick(kind, str(body.get("start") or ""))
+                if picked is None:
+                    return self._error("No file dialog here. Paste the path.", 501)
+                return self._json({"path": picked})
+            if path == "/api/open":
+                p = Path(str(body.get("path") or ""))
+                if not p.exists():
+                    return self._error("Not found.", 404)
+                system.open_folder(p)
+                return self._json({"ok": True})
+            if path == "/api/settings":
+                saved = system.save_settings(body)
+                return self._json({"settings": saved, "tools": tools.status(saved, check_converter=True)})
+        except Exception:  # never leave the page without an answer; the details go to the log
+            log.exception("POST %s failed", path)
+            return self._error(f"Something went wrong. Details: {system.LOG_FILE}", 500)
+        return self._error("Not found", 404)
+
+    def _inspect(self, body: dict) -> None:
+        source = str(body.get("source") or "")
+        try:
+            info = modelinfo.inspect(source)
+        except modelinfo.InspectError as e:
+            return self._error(str(e))
+        except OSError as e:
+            return self._error(f"Could not read it: {e.strerror or e}")
+        remembered = self.state.last_info
+        remembered.pop(source.strip(), None)
+        remembered[source.strip()] = info
+        while len(remembered) > MAX_REMEMBERED:
+            remembered.pop(next(iter(remembered)))
+        return self._json({"model": info.to_dict(), "presets": presets.as_dicts(info.params),
+                           "free": system.free_disk(source) if info.kind != "hf" else None})
+
+    def _start(self, body: dict) -> None:
+        with self.state.lock:
+            if self.state.job and self.state.job.state == "running":
+                return self._error("A job is already running.", 409)
+            opts = jobs.Options.from_dict(body)
+            info = self.state.last_info.get(opts.source)
+            if info is None:
+                try:
+                    info = modelinfo.inspect(opts.source)
+                except modelinfo.InspectError as e:
+                    return self._error(str(e))
+            settings = system.load_settings()
+            job = jobs.Job(opts, info, settings, demo=self.state.demo)
+            try:
+                job.check()
+            except jobs.JobError as e:
+                return self._error(str(e))
+            system.save_settings({"last_output": opts.output_dir})
+            self.state.job = job
+            job.start()
+            return self._json({"job": job.snapshot()})
+
+
+def serve(port: int = 8765, demo: bool = False) -> tuple[ThreadingHTTPServer, int]:
+    state = State(demo=demo)
+    last_error: OSError | None = None
+    for p in range(port, port + 20):
+        handler = type("BoundHandler", (Handler,), {"state": state, "port": p})
+        try:
+            httpd = ThreadingHTTPServer(("127.0.0.1", p), handler)
+            httpd.daemon_threads = True
+            return httpd, p
+        except OSError as e:
+            last_error = e
+    raise OSError(f"No free port from {port}: {last_error}")
