@@ -55,20 +55,22 @@ def pick_assets(assets: list[dict]) -> tuple[dict, dict]:
 
 
 def find_release(tag: str) -> tuple[dict, tuple[dict, dict]]:
-    """The release with this tag; for "latest", the newest release that has a Windows CUDA 12 build (some releases,
-    such as the nightly marker, carry no programs)."""
+    """The release with this tag; for "latest", the newest release that has a Windows CUDA 12 build. llama.cpp's
+    newest release can be a marker with no programs, and its builds can be marked as pre-releases."""
     if tag != "latest":
         rel = json.loads(get(f"{API}/tags/{tag}"))
         return rel, pick_assets(rel["assets"])
     seen = []
-    for rel in json.loads(get(f"{API}?per_page=30")):
-        if rel.get("draft") or rel.get("prerelease"):
+    releases = json.loads(get(f"{API}?per_page=40"))
+    for rel in releases:
+        if rel.get("draft"):
             continue
         try:
             return rel, pick_assets(rel["assets"])
         except SystemExit:
-            seen.append(f"{rel['tag_name']} ({len(rel['assets'])} files)")
-    raise SystemExit("No recent release has a Windows CUDA 12 build: " + ", ".join(seen))
+            names = [x["name"] for x in rel["assets"]]
+            seen.append(f"{rel['tag_name']} ({len(names)} files: {', '.join(names[:8])})")
+    raise SystemExit(f"No recent release ({len(releases)} read) has a Windows CUDA 12 build:\n" + "\n".join(seen[:5]))
 
 
 def unzip(data: bytes, dest: Path, keep=None, strip_top: bool = False) -> None:
