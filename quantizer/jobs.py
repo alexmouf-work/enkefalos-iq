@@ -6,6 +6,7 @@ import collections
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,30 @@ log = logging.getLogger("quantizer.jobs")
 ROOT = bundle.ROOT
 DEFAULT_CALIBRATION = ROOT / "calibration" / "default.txt"
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+# Precisions for the measuring copy, best first. The importance matrix is measured on the best that fits.
+MEASURE_TYPES = ("Q8_0", "Q6_K", "Q4_K_M")
+
+
+def measure_type(params: int, memory: int | None) -> str:
+    if not params or not memory:
+        return MEASURE_TYPES[0]
+    for t in MEASURE_TYPES:
+        if presets.estimate_bytes(params, presets.BY_TYPE[t].bpw) <= memory:
+            return t
+    return MEASURE_TYPES[-1]
+
+
+_CAUSE = re.compile(r"alloc|out of memory|memory|cuda error|no such file|not found|unknown|invalid|unsupported", re.I)
+_GENERIC = re.compile(r"failed to load model|failed to init|common_init", re.I)
+
+
+def why(tail) -> list[str]:
+    """The lines of a failed program's last output that say why, rather than the generic last three."""
+    lines = [t.strip() for t in tail if t.strip()]
+    causes = [t for t in lines if _CAUSE.search(t) and not _GENERIC.search(t)]
+    return causes[-3:] if causes else lines[-3:]
 
 
 class JobError(Exception):
@@ -105,6 +130,7 @@ class Job:
         self.output_bytes: int | None = None
         self.model_gguf: Path | None = None        # the GGUF that is quantized
         self.measure_gguf: Path | None = None      # the GGUF the importance matrix is measured on
+        self.measure_type = "Q8_0"                 # its precision: lower when Q8_0 would not fit in memory
         self.imatrix_path: Path | None = None
         self.elements: int | None = info.params
         self._shown = 0.0                          # the bar never moves back
@@ -125,7 +151,9 @@ class Job:
         if o.imatrix:
             ram = system.total_ram()
             if ram and full_bytes > ram * 0.6 and not info.quantized:
-                st.append(Stage("copy", "Smaller copy to measure", "copy", "weights", work=params or None))
+                self.measure_type = measure_type(params, system.model_memory())
+                st.append(Stage("copy", f"Smaller copy to measure ({self.measure_type})", "copy", "weights",
+                                work=params or None))
             st.append(Stage("imatrix", "Measure importance", "imatrix", "chunks", work=o.chunks))
         st.append(Stage("quantize", "Quantize", "quantize", "weights",
                         work=(params * (2 if o.mode == "size" else 1)) or None))
@@ -140,7 +168,7 @@ class Job:
         if self.info.kind in ("hf", "safetensors"):
             need += params * 2
         if any(s.key == "copy" for s in self.stages):
-            need += presets.estimate_bytes(params, 8.5)
+            need += presets.estimate_bytes(params, presets.BY_TYPE[self.measure_type].bpw)
         need += self.expected_output_bytes() or 0
         return need
 
@@ -296,7 +324,7 @@ class Job:
         if self.cancelled.is_set():  # cancel came while the program was starting
             procs.kill_tree(self.proc)
         split = parsers.SplitLines()
-        tail: collections.deque[str] = collections.deque(maxlen=12)
+        tail: collections.deque[str] = collections.deque(maxlen=40)
         assert self.proc.stdout is not None
         while True:
             chunk = self.proc.stdout.read1(65536)  # type: ignore[attr-defined]
@@ -314,8 +342,7 @@ class Job:
         if self.cancelled.is_set():
             return
         if code != 0:
-            last = [t.strip() for t in tail if t.strip()][-3:]
-            raise JobError(f"{stage.title} stopped (exit code {code}). " + " / ".join(last))
+            raise JobError(f"{stage.title} stopped (exit code {code}). " + " / ".join(why(tail)))
 
     def _take(self, stage: Stage, parser: parsers.Parser, seg: str) -> None:
         self._say(seg)
@@ -393,8 +420,8 @@ class Job:
 
     def _stage_copy(self, stage: Stage) -> None:
         src = self._source_gguf()
-        out = self.work_dir / f"{self.info.name}-Q8_0-measure.gguf"
-        self._exec(stage, [tools.program(self.settings, "llama-quantize"), str(src), str(out), "Q8_0"],
+        out = self.work_dir / f"{self.info.name}-{self.measure_type}-measure.gguf"
+        self._exec(stage, [tools.program(self.settings, "llama-quantize"), str(src), str(out), self.measure_type],
                    parsers.QuantizeParser(self.elements))
         self.measure_gguf = out
 
@@ -404,7 +431,7 @@ class Job:
         out = self.work_dir / "imatrix.gguf"
         stage.total = self.options.chunks
         self._exec(stage, [tools.program(self.settings, "llama-imatrix"), "-m", str(model), "-f", calib, "-o",
-                           str(out), "--chunks", str(self.options.chunks), "-ngl", "99"],
+                           str(out), "--chunks", str(self.options.chunks)],
                    parsers.ImatrixParser())
         self.imatrix_path = out
 

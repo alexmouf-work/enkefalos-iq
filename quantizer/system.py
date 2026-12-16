@@ -41,6 +41,37 @@ def total_ram() -> int | None:
     return None
 
 
+_vram: list[int | None] = []
+
+
+def total_vram() -> int | None:
+    """Memory of the largest NVIDIA graphics card, from nvidia-smi (comes with the driver). None if unknown."""
+    if _vram:
+        return _vram[0]
+    found = None
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        mib = [int(x) for x in out.stdout.split() if x.strip().isdigit()]
+        found = max(mib) * 2**20 if mib else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        found = None
+    _vram.append(found)
+    return found
+
+
+def model_memory() -> int | None:
+    """How big a model can be and still load: most of the RAM plus most of the graphics card.
+
+    llama.cpp puts what fits on the card and keeps the rest in RAM. Windows and the app need some of each.
+    """
+    ram = total_ram()
+    if not ram:
+        return None
+    return int(ram * 0.75 + (total_vram() or 0) * 0.85)
+
+
 def free_disk(path: str | Path) -> int | None:
     p = Path(path)
     while not p.exists() and p != p.parent:
