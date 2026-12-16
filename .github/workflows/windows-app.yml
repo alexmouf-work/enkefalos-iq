@@ -80,8 +80,13 @@ jobs:
             $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
             if ($cmd) { $c += $cmd.Source }
             Write-Host "ISCC candidates: $($c -join '; ')"
-            $c | Where-Object { Test-Path $_ } | ForEach-Object {
-              [pscustomobject]@{ Path = $_; Version = [version]((Get-Item $_).VersionInfo.FileVersion -replace '[^0-9.].*$', '') }
+            $c | Where-Object { (Test-Path $_) -and ($_ -notlike "*Chocolatey\bin*") } | ForEach-Object {
+              $info = (Get-Item $_).VersionInfo
+              $text = "$($info.FileVersion) $($info.ProductVersion) $((& $_ /? 2>&1 | Select-Object -First 3) -join ' ')"
+              $m = [regex]::Match($text, '\d+\.\d+(\.\d+)?')
+              $v = if ($m.Success) { [version]$m.Value } else { [version]"0.0" }
+              Write-Host "ISCC $_ reads as $v ($text)"
+              [pscustomobject]@{ Path = $_; Version = $v }
             } | Sort-Object Version -Descending | Select-Object -First 1
           }
           $found = Find-Iscc
