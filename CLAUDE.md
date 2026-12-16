@@ -1,4 +1,6 @@
-# Quantizer: house rules
+# Enkefalos IQ: house rules
+
+The app is Enkefalos IQ (Inference Quantizer). The repository keeps the name `quantizer`.
 
 - **Branches:** `main` holds the first commit only. All work goes to `development`. Merge to `main` only when the
   principal says so.
@@ -10,5 +12,8 @@
 - **Production standard:** build as if for release. No demo or test markers in the interface. `--demo` is a
   hidden flag for development only. Security headers stay on; errors show a plain message and go to the log.
 - **Icons:** LEMMA's own (`src/ui/icons.ts`): the moon swaps light and dark, three dots open Settings.
+- **Logo:** the layered brain tile (`web/logo-*.png`), from the principal.
+- **Infer:** works like Claude for Desktop in what matters to the user, with our own code. Edits and commands run
+  without asking inside a workspace and ask outside it. Tests use `tests/fake_llama_server.py`.
 - **Engine:** llama.cpp tools, run as child processes. The app reads their output for progress.
 - **Tests:** run only the tests that touch what changed.

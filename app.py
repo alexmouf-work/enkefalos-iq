@@ -1,4 +1,4 @@
-"""Start Quantizer: python app.py  (then it opens in your browser)."""
+"""Start Enkefalos IQ: python app.py  (then it opens in your browser at the home page: Infer or Quantize)."""
 
 import argparse
 import logging
@@ -20,7 +20,7 @@ def setup_logging() -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Quantizer: make a language model smaller, on this computer.")
+    ap = argparse.ArgumentParser(description="Enkefalos IQ: chat with, and quantize, language models on this computer.")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
     ap.add_argument("--demo", action="store_true", help=argparse.SUPPRESS)  # development only: simulated jobs
@@ -29,17 +29,19 @@ def main() -> None:
     httpd, port = serve(a.port, demo=a.demo)
     logging.getLogger("quantizer").info("started on port %d", port)
     url = f"http://127.0.0.1:{port}/"
-    print(f"Quantizer is running at {url}  (Ctrl+C to stop)")
+    print(f"Enkefalos IQ is running at {url}  (Ctrl+C to stop)")
     if not a.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        job = httpd.RequestHandlerClass.state.job
+        state = httpd.RequestHandlerClass.state
+        job = state.job
         if job and job.state == "running":
             print("Stopping the running job...")
             job.cancel()
             job.wait(timeout=15)
+        state.infer.shutdown()
         print("Stopped.")
 
 

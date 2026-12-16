@@ -1,4 +1,4 @@
-/* Quantizer's page. It talks to the local server only (same origin). */
+/* The Quantize page. It talks to the local server only (same origin). */
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -372,7 +372,7 @@ async function poll() {
     renderJob(r.job);
     if (r.job.state !== 'running') { clearInterval(ui.polling); ui.polling = null; }
   } catch (e) {
-    $('runErr').textContent = 'Lost the connection to Quantizer. Is it still running?';
+    $('runErr').textContent = 'Lost the connection to Enkefalos IQ. Is it still running?';
     $('runErr').hidden = false;
   }
 }
@@ -431,7 +431,7 @@ function renderJob(j) {
       ? new Date((j.started_wall + j.elapsed) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–';
   }
   $('tOut').textContent = j.output.bytes ? fmtBytes(j.output.bytes) : j.output.expected ? `~${fmtBytes(j.output.expected)}` : '–';
-  document.title = j.state === 'running' ? `${pct}% · Quantizer` : `${st[0]} · Quantizer`;
+  document.title = j.state === 'running' ? `${pct}% · Enkefalos IQ` : `${st[0]} · Enkefalos IQ`;
 
   renderStages(j.stages);
   renderLog(j.log);
@@ -522,7 +522,7 @@ async function backToSetup() {
   await api('/api/clear', {}).catch(() => {});
   $('run').hidden = true;
   $('setup').hidden = false;
-  document.title = 'Quantizer';
+  document.title = 'Quantize · Enkefalos IQ';
   refreshStart();
 }
 $('againBtn').addEventListener('click', backToSetup);
@@ -549,7 +549,7 @@ function renderTools(t) {
   } else {
     notice.hidden = false;
     $('toolsTitle').textContent = !t.bin ? 'llama.cpp not found' : 'Converter not ready';
-    $('toolsText').textContent = !t.bin ? 'Quantizer needs llama.cpp to do the work.'
+    $('toolsText').textContent = !t.bin ? 'Enkefalos IQ needs llama.cpp to do the work.'
       : 'GGUF files work. Folders and Hugging Face need the converter.';
   }
   refreshStart();
@@ -597,6 +597,6 @@ $('saveSettings').addEventListener('click', async () => {
     renderTypes();
     if (s.job) showRun(s.job);
   } catch (e) {
-    flash($('startErr'), 'Could not reach Quantizer. Start it again with: python app.py');
+    flash($('startErr'), 'Could not reach Enkefalos IQ. Start it again with: python app.py');
   }
 })();

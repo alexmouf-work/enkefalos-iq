@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enkefalos IQ</title>
+<link rel="icon" href="/logo-64.png">
+<link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo-64.png" alt="" width="28" height="28"><span>Enkefalos IQ</span></a>
+    <div class="top-r">
+      <button class="zb zib" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="home">
+    <div class="home-hero">
+      <img class="home-logo" src="/logo-512.png" alt="" width="132" height="132">
+      <h1>Enkefalos IQ</h1>
+      <p class="zq">Inference and quantization on this computer</p>
+    </div>
+
+    <div class="home-cards">
+      <a class="home-card zcard" href="/chat">
+        <span class="home-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg></span>
+        <b>Infer</b>
+        <span class="zq">Chat and code with a model. Memory, projects, workspaces, web.</span>
+        <span class="home-meta" id="inferMeta"></span>
+      </a>
+      <a class="home-card zcard" href="/quantize">
+        <span class="home-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9z"/></svg></span>
+        <b>Quantize</b>
+        <span class="zq">Make a model smaller, with progress and time left.</span>
+        <span class="home-meta" id="quantMeta"></span>
+      </a>
+    </div>
+
+    <section class="home-recent" id="recent" hidden>
+      <h2>Recent chats</h2>
+      <div class="zcard list" id="recentList"></div>
+    </section>
+  </main>
+</div>
+<script src="/common.js"></script>
+<script src="/home.js"></script>
+</body>
+</html>

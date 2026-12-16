@@ -64,3 +64,24 @@ class EndToEndTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(os.environ.get("QUANTIZER_LLAMA_BIN") and os.environ.get("QUANTIZER_TEST_GGUF"),
+                     "set QUANTIZER_LLAMA_BIN and QUANTIZER_TEST_GGUF to run the real llama-server")
+class RealServerTest(unittest.TestCase):
+    def test_load_count_and_stream(self):
+        import threading as _t
+        from quantizer.infer.runtime import Runtime
+        rt = Runtime()
+        settings = {"llama_bin": os.environ["QUANTIZER_LLAMA_BIN"], "ctx_size": "2048"}
+        try:
+            rt.ensure(os.environ["QUANTIZER_TEST_GGUF"], settings)
+            self.assertEqual(rt.state, "ready")
+            self.assertEqual(rt.n_ctx, 2048)
+            body = {"messages": [{"role": "user", "content": "Hello"}], "max_tokens": 8}
+            self.assertGreater(rt.count(body), 0)
+            chunks = [c for c in rt.stream(body, _t.Event()) if c.get("choices")]
+            pieces = [ch["delta"].get("content") for c in chunks for ch in c["choices"] if ch["delta"].get("content")]
+            self.assertGreaterEqual(len(pieces), 2, "tokens arrive one by one")
+        finally:
+            rt.stop()

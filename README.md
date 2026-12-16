@@ -1,15 +1,18 @@
-# Quantizer
+# Enkefalos IQ
 
-A local app that makes a large language model smaller. Give it a model: a folder, a GGUF file or a Hugging Face name. Choose a precision or a target size, and choose the output folder. The app shows each step, the time so far and the time left.
+Enkefalos IQ (Inference Quantizer) runs language models on your own computer. It does two things:
 
-The app runs on your computer. It uses [llama.cpp](https://github.com/ggml-org/llama.cpp) to do the work. It works with each model that llama.cpp can convert.
+- **Infer:** chat and code with a model. The model can work in a workspace by itself: it reads files, edits them and runs commands. It has memory, projects, web access and compaction.
+- **Quantize:** make a model smaller. The app shows each step, the time so far and the time left.
+
+The app uses [llama.cpp](https://github.com/ggml-org/llama.cpp) to do the work. Nothing leaves your computer, except the web pages and searches that the model asks for.
 
 ## What you need
 
 - Python 3.10 or later.
-- The llama.cpp programs `llama-quantize` and `llama-imatrix`.
-- The llama.cpp source, for the converter `convert_hf_to_gguf.py`. You need it only for models that are not GGUF files.
-- Free disk space: about two times the model size, for the working files.
+- The llama.cpp programs `llama-server`, `llama-quantize` and `llama-imatrix`.
+- For Quantize only: the llama.cpp source, for the converter `convert_hf_to_gguf.py`.
+- For workspaces from Git: Git. On Windows, install Git for Windows.
 
 ## Set up on Windows 11
 
@@ -38,11 +41,91 @@ pip install -r C:\llama.cpp\src\requirements.txt
 python app.py
 ```
 
-7. The app opens in your browser. Open Settings (the three dots). Set the programs folder and the source folder.
+7. The app opens at its home page. Choose **Infer** or **Quantize**.
+8. Open Settings (the three dots). Set the llama.cpp programs folder. For Infer, also set your models folder.
 
 On macOS and Linux, the steps are the same. Use the llama.cpp release for your system, or build it from the source.
 
-## Use it
+## Infer
+
+### Chat
+
+- Choose a model from the list at the bottom of the sidebar, or from the composer. The list shows the GGUF files in your models folder and in the Quantize output folder.
+- The reply streams into the chat, word by word. Code comes in blocks with colours and a copy button.
+- **Thinking:** models that can think show their thinking in a block that you can open.
+- **Stop:** the square button stops the reply. The text so far stays.
+- **Edit and retry:** edit one of your messages, or retry the last reply.
+- **Attach files:** use the plus button, paste, or drag text files into the chat.
+- **Search:** the sidebar searches the text of all your chats.
+
+### Workspaces: the model codes by itself
+
+A workspace is a folder that the model can work in. Open **Workspaces** in the sidebar:
+
+- **Clone a repository:** paste a Git address. A bar shows the progress. Private repositories use the sign-in of Git on your computer.
+- **Add a folder:** use a folder that is already on your computer.
+
+Add a workspace to a chat with the plus button in the composer, or add it to a project. Then give the model a task. It finds and reads the files, changes them, runs the tests, and fixes what fails. You do not copy and paste files.
+
+The model has these tools:
+
+| Tool | What it does |
+|---|---|
+| `list_files` | Lists files and folders. It skips the files that Git ignores. |
+| `read_file` | Reads a file with line numbers, in pieces for long files. |
+| `search_files` | Searches the text of files with a pattern. |
+| `write_file` | Makes a new file, or replaces a file. |
+| `edit_file` | Replaces exact text in a file. |
+| `run_command` | Runs a command: tests, builds, Git. The output streams into the chat. |
+| `update_plan` | Shows a checklist of the steps, and updates it. |
+| `web_search`, `web_fetch` | Searches the web, and reads a page as text. |
+| `remember`, `update_memory`, `forget` | Keeps facts in memory. |
+| `search_chats`, `read_chat` | Finds and reads earlier chats. |
+| MCP tools | Tools from MCP servers that you add. |
+
+Each change shows as a diff in the chat. The **changed** button in the top bar shows all changes in the workspace since the last commit.
+
+### Permissions
+
+| Where | Default | Change it |
+|---|---|---|
+| Inside a workspace | Edits and commands run without asking. | Chat options (the three dots): "Ask before edits and commands". |
+| Outside a workspace | Each read, edit and command asks first. | Approve once, approve for the chat, or deny. |
+| MCP tool servers | Each server asks once per chat. | Settings, Tools: "Ask before MCP tools". |
+
+When you deny a call, you can say why. The model reads your reason.
+
+### Memory, earlier chats and projects
+
+- **Memory:** the model saves lasting facts about you and your work, and reads them in each chat. Open **Memory** to read, edit or delete them. Facts from a project chat stay in that project.
+- **Earlier chats:** the model can search and read your earlier chats when they matter.
+- **Projects:** a project keeps chats, instructions, workspaces and memory together.
+- **Your preferences:** Settings, You. The model reads them in each chat.
+
+### Compaction
+
+The context meter in the top bar shows how full the model's context is. When the next reply would not fit, the app summarizes the earlier messages. Your newest message stays word for word. A line in the chat marks the place, and you can read the summary. To compact at any time, use **Compact now** in the chat options.
+
+### Web access
+
+Settings, Tools, Web access. DuckDuckGo needs no key. You can use Brave Search with your key, or your own SearXNG server. The model cannot read addresses on your own computer or your local network.
+
+### MCP servers
+
+Settings, Tools, MCP servers. Use the same JSON as Claude Desktop's `mcpServers`:
+
+```json
+{"filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\you\\Documents"]}}
+```
+
+### Model settings
+
+Settings, Model:
+
+- **Context length:** "Automatic" lets llama.cpp choose a length that fits your memory.
+- **More llama-server options:** for example `--n-cpu-moe 20` keeps some expert weights in system memory.
+
+## Quantize
 
 1. **Model:** paste a path, or click Folder… or File…. For a Hugging Face model, type its name, for example `Qwen/Qwen3-8B`.
 2. **Size:** choose a precision from the list, or give a target size in GB.
@@ -61,16 +144,21 @@ The app does these steps:
 | Quantize | Writes the small model. |
 | Clean up | Deletes the working files. |
 
-The time left is a guess at the start. It improves when each program reports its speed.
+The time left is a guess at the start. It improves when each program reports its speed. The result shows in Infer's model list.
 
 ## Files the app makes
 
-- Settings and the log file: `~/.quantizer` (on Windows, `C:\Users\<you>\.quantizer`). Set `QUANTIZER_HOME` to use another folder.
-- Working files: a folder `.quantizer-work-<id>` in the output folder. The app deletes it at the end, unless you turn on "Keep working files".
+- Settings, chats, memory and the log file: `~/.enkefalos-iq` (on Windows, `C:\Users\<you>\.enkefalos-iq`). Set `QUANTIZER_HOME` to use another folder.
+- Cloned repositories: `~/.enkefalos-iq/repos`.
+- Quantize working files: a folder `.quantizer-work-<id>` in the output folder. The app deletes it at the end, unless you turn on "Keep working files".
 
 ## Security
 
-The app listens only on `127.0.0.1`. It refuses requests that name another host. It refuses changes that do not come from its own page. The page loads nothing from other sites.
+- The app listens only on `127.0.0.1`. It refuses requests that name another host, and changes that do not come from its own page. The page loads nothing from other sites.
+- llama-server listens on `127.0.0.1` with a new key each time. Only the app can use it.
+- File tools stay inside a workspace unless you approve a path outside it.
+- Web tools cannot reach your own computer or your local network.
+- Text from web pages, files and tool output goes to the model as data, not as your instructions. But text that a model reads can still mislead it. Keep commands set to ask in workspaces that you do not trust.
 
 ## For developers
 
@@ -80,12 +168,15 @@ Run the tests:
 python -m unittest discover -s tests -t .
 ```
 
-The end-to-end tests run the real llama.cpp tools. To run them, set three variables:
+The Infer tests use a fake llama-server (`tests/fake_llama_server.py`) that gives scripted replies and tool calls.
+
+The end-to-end tests run the real llama.cpp tools. To run them, set these variables:
 
 - `QUANTIZER_LLAMA_BIN`: the programs folder.
 - `QUANTIZER_LLAMA_SRC`: the source folder.
 - `QUANTIZER_TEST_MODEL`: a small Hugging Face model folder.
+- `QUANTIZER_TEST_GGUF`: a small GGUF file, for the llama-server test.
 
-To work on the interface without llama.cpp, start the app with `--demo`. It simulates each job.
+To work on the Quantize page without llama.cpp, start the app with `--demo`. It simulates each job.
 
 The calibration text comes from an MIT-licensed dataset. See `calibration/SOURCE.md`.

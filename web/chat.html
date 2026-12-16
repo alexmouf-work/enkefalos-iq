@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Infer · Enkefalos IQ</title>
+<link rel="icon" href="/logo-64.png">
+<link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/chat.css">
+<script src="/theme.js"></script>
+</head>
+<body class="chat-page">
+<div class="shell" id="shell">
+  <!-- sidebar -->
+  <aside class="side" id="side">
+    <div class="side-top">
+      <a class="brand" href="/"><img src="/logo-64.png" alt="" width="26" height="26"><span>Enkefalos IQ</span></a>
+      <span class="side-tools" id="sideTools"></span>
+    </div>
+    <button class="zb side-new" type="button" id="newChat"></button>
+    <nav class="side-nav" id="sideNav"></nav>
+    <div class="side-search">
+      <input class="zin" id="search" type="search" placeholder="Search chats" autocomplete="off" spellcheck="false" aria-label="Search chats">
+    </div>
+    <div class="side-list" id="sideList"></div>
+    <div class="side-foot">
+      <button class="model-chip" type="button" id="runtimeChip"></button>
+    </div>
+  </aside>
+
+  <!-- main -->
+  <main class="main" id="main">
+    <header class="topbar" id="bar"></header>
+    <div class="view" id="view"></div>
+  </main>
+</div>
+
+<!-- settings -->
+<div class="veil" id="settingsVeil" hidden>
+  <div class="dialog zcard wide" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="dialog-h">
+      <h2 id="settingsTitle">Settings</h2>
+      <button class="zb zib" type="button" id="closeSettings" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="zseg tabs" id="setTabs" role="tablist">
+      <button class="zsegb on" type="button" data-tab="model">Model</button>
+      <button class="zsegb" type="button" data-tab="tools">Tools</button>
+      <button class="zsegb" type="button" data-tab="you">You</button>
+      <button class="zsegb" type="button" data-tab="app">App</button>
+    </div>
+    <div class="set-body">
+      <section class="set-tab" data-tab="model">
+        <label class="set"><span class="set-l">Models folder</span>
+          <span class="field-row"><input class="zin" id="sModelsDir" placeholder="A folder with .gguf files" spellcheck="false"><button class="zb" type="button" data-pick="sModelsDir">Folder…</button></span>
+          <span class="zq small">The Quantize output folder is also searched.</span></label>
+        <label class="set"><span class="set-l">Context length</span>
+          <select class="zin" id="sCtx">
+            <option value="">Automatic (fits memory)</option><option value="8192">8k tokens</option><option value="16384">16k tokens</option>
+            <option value="32768">32k tokens</option><option value="65536">64k tokens</option><option value="131072">128k tokens</option>
+          </select></label>
+        <label class="set"><span class="set-l">Temperature</span>
+          <input class="zin num" id="sTemp" type="number" step="0.05" min="0" max="2" placeholder="Model's own"></label>
+        <label class="set"><span class="set-l">More llama-server options</span>
+          <input class="zin" id="sArgs" placeholder="e.g. --n-cpu-moe 20 -ot per_layer_token_embd=CPU" spellcheck="false"></label>
+        <label class="set"><span class="set-l">llama.cpp programs folder</span>
+          <span class="field-row"><input class="zin" id="sBin" placeholder="Folder with llama-server" spellcheck="false"><button class="zb" type="button" data-pick="sBin">Folder…</button></span>
+          <span class="status" id="sBinStatus"></span></label>
+      </section>
+      <section class="set-tab" data-tab="tools" hidden>
+        <div class="zcard sw-list">
+          <div class="sw-row"><span><b>Web access</b><span class="zq">Search and read web pages</span></span><button class="zsw" type="button" data-set="web_on"><i></i></button></div>
+          <div class="sw-row"><span><b>Memory</b><span class="zq">Save and use facts across chats</span></span><button class="zsw" type="button" data-set="memory_on"><i></i></button></div>
+          <div class="sw-row"><span><b>Earlier chats</b><span class="zq">Search and read past chats</span></span><button class="zsw" type="button" data-set="chats_on"><i></i></button></div>
+          <div class="sw-row"><span><b>Automatic compaction</b><span class="zq">Summarize when the context fills</span></span><button class="zsw" type="button" data-set="auto_compact"><i></i></button></div>
+          <div class="sw-row"><span><b>Tool servers (MCP)</b><span class="zq">Extra tools from MCP servers</span></span><button class="zsw" type="button" data-set="mcp_on"><i></i></button></div>
+          <div class="sw-row"><span><b>Ask before MCP tools</b><span class="zq">Approve each tool server once per chat</span></span><button class="zsw" type="button" data-set="mcp_ask"><i></i></button></div>
+        </div>
+        <label class="set"><span class="set-l">Search service</span>
+          <select class="zin" id="sSearch"><option value="duckduckgo">DuckDuckGo (no key)</option><option value="brave">Brave Search (key)</option><option value="searxng">SearXNG (your server)</option></select></label>
+        <label class="set" id="sBraveRow" hidden><span class="set-l">Brave Search key</span><input class="zin" id="sBrave" type="password" autocomplete="off" spellcheck="false"></label>
+        <label class="set" id="sSearxRow" hidden><span class="set-l">SearXNG address</span><input class="zin" id="sSearx" placeholder="https://searx.example.org" spellcheck="false"></label>
+        <label class="set"><span class="set-l">MCP servers</span>
+          <textarea class="zin code-in" id="sMcp" rows="6" spellcheck="false" placeholder='{"filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\you\\Documents"]}}'></textarea>
+          <span class="zq small">The same shape as Claude Desktop's mcpServers.</span>
+          <span id="sMcpStatus" class="mcp-status"></span></label>
+        <label class="set"><span class="set-l">Steps per reply</span>
+          <input class="zin num" id="sSteps" type="number" min="1" max="500" placeholder="60"></label>
+      </section>
+      <section class="set-tab" data-tab="you" hidden>
+        <label class="set"><span class="set-l">Your preferences</span>
+          <textarea class="zin" id="sPrefs" rows="7" placeholder="What the model should know about you and how you like answers." spellcheck="true"></textarea></label>
+      </section>
+      <section class="set-tab" data-tab="app" hidden>
+        <div class="set"><span class="set-l">Theme</span>
+          <div class="zseg" data-theme-seg>
+            <button class="zsegb" type="button" data-theme="system">System</button>
+            <button class="zsegb" type="button" data-theme="light">Light</button>
+            <button class="zsegb" type="button" data-theme="dark">Dark</button>
+          </div></div>
+        <div class="set"><span class="set-l">Data</span><span class="zq small" id="sData"></span></div>
+      </section>
+    </div>
+    <div class="dialog-f"><span class="zq small" id="saveNote"></span><button class="zb zgo" type="button" id="saveSettings">Save</button></div>
+  </div>
+</div>
+
+<!-- generic menu and small dialogs are made by chat.js -->
+<input type="file" id="filePick" multiple hidden>
+<script src="/common.js"></script>
+<script src="/chat.js"></script>
+</body>
+</html>

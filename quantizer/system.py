@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SETTINGS_DIR = Path(os.environ.get("QUANTIZER_HOME", Path.home() / ".quantizer"))
+SETTINGS_DIR = Path(os.environ.get("QUANTIZER_HOME", Path.home() / ".enkefalos-iq"))
 SETTINGS_FILE = SETTINGS_DIR / "settings.json"
 LOG_FILE = SETTINGS_DIR / "quantizer.log"
 
@@ -67,15 +67,37 @@ def describe() -> dict:
     return {"os": platform.system(), "ram": total_ram(), "python": sys.version.split()[0]}
 
 
-SETTING_KEYS = ("llama_bin", "llama_src", "last_output", "theme")
+SETTING_KEYS = (
+    # Quantize
+    "llama_bin", "llama_src", "last_output", "theme",
+    # Infer: model and server
+    "model", "models_dir", "ctx_size", "server_args", "temperature", "top_p", "thinking", "max_steps", "auto_compact",
+    # Infer: what the model may use
+    "memory_on", "chats_on", "web_on", "mcp_on", "mcp_ask", "mcp_servers", "preferences",
+    "search_provider", "brave_key", "searxng_url",
+)
+LONG_KEYS = {"mcp_servers": 20000, "preferences": 8000}
+SECRET_KEYS = ("brave_key",)
 
 
 def _clean(values) -> dict:
     """Keep known keys with plain values; a hand-edited or damaged file cannot break the app."""
     if not isinstance(values, dict):
         return {}
-    return {k: str(v).strip()[:4096] for k, v in values.items()
-            if k in SETTING_KEYS and isinstance(v, (str, int, float)) and not isinstance(v, bool)}
+    out = {}
+    for k, v in values.items():
+        if k not in SETTING_KEYS:
+            continue
+        if isinstance(v, bool):
+            v = "1" if v else "0"
+        if isinstance(v, (str, int, float)):
+            out[k] = str(v).strip()[:LONG_KEYS.get(k, 4096)]
+    return out
+
+
+def public_settings(settings: dict) -> dict:
+    """Settings for the page: secrets show only whether they are set."""
+    return {k: ("set" if k in SECRET_KEYS and v else v) for k, v in settings.items()}
 
 
 def load_settings() -> dict:

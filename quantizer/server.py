@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import __version__, jobs, modelinfo, presets, system, tools
+from .infer import api as infer_api
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 mimetypes.add_type("font/woff2", ".woff2")
@@ -31,16 +32,22 @@ SECURITY_HEADERS = {
 MAX_REMEMBERED = 16
 
 
+PAGES = {"/": "home.html", "/quantize": "quantize.html", "/chat": "chat.html"}
+INFER_PREFIXES = ("/api/infer/", "/api/chats", "/api/projects", "/api/memory", "/api/repos", "/api/search")
+
+
 class State:
     def __init__(self, demo: bool = False) -> None:
         self.demo = demo
+        self.infer = infer_api.InferApp()
         self.job: jobs.Job | None = None
         self.lock = threading.Lock()
         self.last_info: dict[str, modelinfo.ModelInfo] = {}
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = f"Quantizer/{__version__}"
+    server_version = f"EnkefalosIQ/{__version__}"
+    SECURITY_HEADERS = SECURITY_HEADERS
     state: State
     port: int
 
@@ -87,14 +94,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if not self._host_ok():
             return self._error("Forbidden", 403)
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
+        if path.startswith(INFER_PREFIXES):
+            try:
+                return infer_api.handle_get(self.state.infer, self, path, url.query)
+            except Exception:
+                log.exception("GET %s failed", path)
+                return self._error(f"Something went wrong. Details: {system.LOG_FILE}", 500)
         if path == "/api/state":
             return self._json(self._state())
         if path == "/api/job":
             job = self.state.job
             return self._json({"job": job.snapshot() if job else None})
-        if path == "/":
-            path = "/index.html"
+        path = "/" + PAGES[path] if path in PAGES else path
         f = (WEB / path.lstrip("/")).resolve()
         if WEB not in f.parents or not f.is_file():
             return self._error("Not found", 404)
@@ -109,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "version": __version__,
             "demo": self.state.demo,
-            "settings": settings,
+            "settings": system.public_settings(settings),
             "tools": tools.status(settings, check_converter=True),
             "system": system.describe(),
             "presets": presets.as_dicts(None),
@@ -125,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         body = self._body()
         try:
+            if path.startswith(INFER_PREFIXES):
+                return infer_api.handle_post(self.state.infer, self, path, body)
             if path == "/api/inspect":
                 return self._inspect(body)
             if path == "/api/start":
@@ -152,8 +167,12 @@ class Handler(BaseHTTPRequestHandler):
                 system.open_folder(p)
                 return self._json({"ok": True})
             if path == "/api/settings":
+                for k in system.SECRET_KEYS:
+                    if body.get(k) == "set":
+                        body.pop(k)
                 saved = system.save_settings(body)
-                return self._json({"settings": saved, "tools": tools.status(saved, check_converter=True)})
+                return self._json({"settings": system.public_settings(saved),
+                                   "tools": tools.status(saved, check_converter=True)})
         except Exception:  # never leave the page without an answer; the details go to the log
             log.exception("POST %s failed", path)
             return self._error(f"Something went wrong. Details: {system.LOG_FILE}", 500)

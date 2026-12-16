@@ -1,3 +1,3 @@
-"""Quantizer: makes a language model smaller with llama.cpp, and shows how it is going."""
+"""Enkefalos IQ (Inference Quantizer): chat with, and quantize, language models on this computer with llama.cpp."""
 
 __version__ = "0.1.0"
