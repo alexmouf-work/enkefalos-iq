@@ -194,7 +194,7 @@ The folder `site/` is the website, `iq.enkefalos.co.uk`: the logo, the name and 
 
 ## Build the installer
 
-GitHub Actions builds the installer on Windows at each push to `development` (`.github/workflows/windows-app.yml`):
+GitHub Actions builds the installer on Windows when you start it: **Actions → Windows app → Run workflow** (`.github/workflows/windows-app.yml`). Pushes do not start it.
 
 1. PyInstaller makes the app folder (`packaging/enkefalos-iq.spec`): `Enkefalos IQ.exe` and the helper `eiq-python.exe`.
 2. `packaging/fetch_llama.py` puts the newest llama.cpp Windows CUDA 12 build and its converter in the folder.
@@ -204,7 +204,7 @@ GitHub Actions builds the installer on Windows at each push to `development` (`.
 
 The installer is on the run's page, under **Artifacts**.
 
-To publish a release, push a version tag that matches `__version__`, for example `v0.1.0`. (The **Run workflow** button with **Publish this installer** works too, once the workflow file is on `main`.) The installer goes to the public repository `enkefalos-iq-releases`, and the website's button gives the newest one. This needs the secret `RELEASES_TOKEN`: a fine-grained token that can write the contents of `enkefalos-iq-releases` only. Raise `__version__` in `quantizer/__init__.py` before each new release.
+To publish a release, tick **Publish this installer** when you run it, or push a version tag that matches `__version__`, for example `v0.1.0`. The installer goes to the public repository `enkefalos-iq-releases`, and the website's button gives the newest one. This needs the secret `RELEASES_TOKEN`: a fine-grained token that can write the contents of `enkefalos-iq-releases` only. Raise `__version__` in `quantizer/__init__.py` before each new release.
 
 ## For developers
 

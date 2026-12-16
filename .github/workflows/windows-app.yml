@@ -3,17 +3,10 @@
 name: Windows app
 
 on:
+  # No automatic builds on push (the principal turned CI off, 2026-12-16). Start a build or a release by hand:
+  # Actions -> Windows app -> Run workflow (tick "Publish this installer" to release), or push a version tag.
   push:
-    branches: [development]
-    # a version tag (v0.1.0) builds and publishes a release; "Run workflow" needs the file on the default branch
     tags: ["v*"]
-    paths:
-      - "quantizer/**"
-      - "web/**"
-      - "calibration/**"
-      - "packaging/**"
-      - "app.py"
-      - ".github/workflows/windows-app.yml"
   workflow_dispatch:
     inputs:
       llama_tag:
