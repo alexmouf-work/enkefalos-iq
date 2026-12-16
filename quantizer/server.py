@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import __version__, bundle, convsetup, jobs, modelinfo, presets, system, tools
+from . import __version__, bundle, convsetup, jobs, modelinfo, presets, system, tools, updater
 from .infer import api as infer_api
 
 WEB = bundle.ROOT / "web"
@@ -44,6 +44,7 @@ class State:
         self.lock = threading.Lock()
         self.last_info: dict[str, modelinfo.ModelInfo] = {}
         self.convsetup = convsetup.Setup()
+        self.updater = updater.Updater()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -107,6 +108,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self._state())
         if path == "/api/converter":
             return self._json(self.state.convsetup.snapshot())
+        if path == "/api/update":
+            return self._json(self.state.updater.snapshot())
         if path == "/api/job":
             job = self.state.job
             return self._json({"job": job.snapshot() if job else None})
@@ -118,6 +121,18 @@ class Handler(BaseHTTPRequestHandler):
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
         self._send(200, f.read_bytes(), ctype, cache=f.suffix in (".woff2", ".png"))
+
+    def _install_update(self) -> None:
+        job = self.state.job
+        if job and job.state == "running":
+            return self._error("A quantization is running. Restart when it has finished.", 409)
+        if not bundle.on_quit:
+            return self._error("Close the app to install the update.", 409)
+        if not self.state.updater.apply(relaunch=True):
+            return self._error(self.state.updater.snapshot().get("error") or "No update is ready.", 409)
+        # answer first, then close: the installer waits for this app to end, installs, and opens the new one
+        threading.Timer(0.5, bundle.on_quit).start()
+        return self._json({"ok": True})
 
     def _state(self) -> dict:
         settings = system.load_settings()
@@ -154,6 +169,11 @@ class Handler(BaseHTTPRequestHandler):
                 if bundle.on_show:
                     bundle.on_show()
                 return self._json({"ok": True, "app": "enkefalos-iq"})
+            if path == "/api/update/check":
+                threading.Thread(target=self.state.updater.check, daemon=True).start()
+                return self._json(self.state.updater.snapshot())
+            if path == "/api/update/install":
+                return self._install_update()
             if path == "/api/start":
                 return self._start(body)
             if path == "/api/cancel":

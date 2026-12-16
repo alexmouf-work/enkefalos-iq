@@ -420,3 +420,18 @@ a.zli:hover b { color: var(--syn); }
 @media (prefers-reduced-motion: reduce) {
   :where(body) :where(button, [role='button'], a) { --zpress: none !important; }
 }
+
+/* ---- the update bar (update.js) ---- */
+.upd {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 60;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px);
+  padding: 10px 10px 10px 18px; background: var(--n800); border: 3px solid var(--n500);
+  border-radius: var(--r-surface); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
+}
+.upd[hidden] { display: none; }
+.upd-t { font-size: 14px; color: var(--t1); }
+.upd-meter { width: 120px; height: 6px; border-radius: 3px; background: var(--n600); overflow: hidden; }
+.upd-meter[hidden] { display: none; }
+.upd-meter i { display: block; height: 100%; width: 0; background: var(--meter); transition: width 0.4s ease; }
+.upd .zb { height: 34px; padding: 0 14px; font-size: 13.5px; }
+.upd .zb[hidden] { display: none; }

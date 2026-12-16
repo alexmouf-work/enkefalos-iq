@@ -74,6 +74,11 @@ def main() -> int:
         check("chat page", "chat.js" in str(call(base, "/chat")))
         check("quantize page", "Quantize" in str(call(base, "/quantize")))
         check("logo", len(urllib.request.urlopen(base + "/logo-256.png", timeout=10).read()) > 10_000)
+        upd = call(base, "/api/update")
+        check("updater answers", isinstance(upd, dict) and upd.get("current") == state.get("version", upd.get("current")),
+              json.dumps(upd)[:300])
+        if sys.platform == "win32":
+            check("updater is on in the installed app", upd.get("enabled") is True, json.dumps(upd)[:300])
         tools = state["tools"]
         check("runs as the installed app", tools.get("installed") is True)
         infer = call(base, "/api/infer/state")

@@ -16,7 +16,7 @@ import threading
 import urllib.request
 import webbrowser
 
-from . import bundle, launch, system
+from . import bundle, launch, system, updater
 from .server import serve
 
 log = logging.getLogger("quantizer.desktop")
@@ -108,6 +108,10 @@ def _open_window(httpd, url: str) -> None:
         threading.Thread(target=ask_then_quit, daemon=True).start()
         return False
 
+    def quit_now() -> None:
+        quitting.set()
+        window.destroy()
+
     def show() -> None:
         try:
             window.restore()
@@ -118,7 +122,7 @@ def _open_window(httpd, url: str) -> None:
             log.exception("bring to front")
 
     window.events.closing += on_closing
-    bundle.window, bundle.on_show = window, show
+    bundle.window, bundle.on_show, bundle.on_quit = window, show, quit_now
     storage = system.SETTINGS_DIR / "webview"
     storage.mkdir(parents=True, exist_ok=True)
     try:
@@ -153,8 +157,13 @@ def main(argv: list[str] | None = None) -> int:
             launch.stop(httpd, say=log.info)
         return 0
     _write_run_file(port)
+    updater.hold_running_mutex()
     server = threading.Thread(target=httpd.serve_forever, daemon=True, name="server")
     server.start()
+    # without a window (browser fallback), closing means ending the server
+    bundle.on_quit = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
+    update = httpd.RequestHandlerClass.state.updater
+    update.start()
     try:
         _open_window(httpd, url)
     except Exception:
@@ -169,5 +178,10 @@ def main(argv: list[str] | None = None) -> int:
         launch.stop(httpd, say=log.info)
         httpd.shutdown()
         _clear_run_file()
+        update.stop()
+        # an update that is ready installs as the app closes (Restart now has already started it)
+        if update.apply(relaunch=False):
+            log.info("installing the update as the app closes")
+        bundle.on_quit = None
         log.info("desktop app stopped")
     return 0

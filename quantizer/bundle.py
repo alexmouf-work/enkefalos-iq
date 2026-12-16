@@ -30,6 +30,8 @@ CONVERTER_ENV = system.SETTINGS_DIR / "converter-env"
 window = None
 # called when a second copy of the app is started: bring this window to the front
 on_show = None
+# closes the app (for Restart now after an update); None when nothing can close it
+on_quit = None
 
 
 def python() -> str:

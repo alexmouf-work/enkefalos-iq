@@ -6,7 +6,7 @@
 ; with the logo standing on its shadow, Inter in the picture. It follows Windows' light or dark setting.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.1"
+  #define AppVersion "0.1.2"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist\Enkefalos IQ"
@@ -86,4 +86,30 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Open Enkefalos IQ"; Flags: nowait postinstall skipifsilent
+; an update from inside the app: open the new version when it asked for that (Restart now)
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: Relaunch
+
+[Code]
+// The app starts this installer with /update=1 and then closes. While it runs, it holds the mutex
+// EnkefalosIQ.Running: wait for it to end (up to 2 minutes) before replacing its files.
+function InitializeSetup(): Boolean;
+var
+  Tries: Integer;
+begin
+  if ExpandConstant('{param:update|0}') = '1' then
+  begin
+    Tries := 0;
+    while CheckForMutexes('EnkefalosIQ.Running') and (Tries < 240) do
+    begin
+      Sleep(500);
+      Tries := Tries + 1;
+    end;
+  end;
+  Result := True;
+end;
+
+function Relaunch(): Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;
 

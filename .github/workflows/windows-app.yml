@@ -49,7 +49,7 @@ jobs:
 
       - name: Unit tests on Windows (report only)
         continue-on-error: true
-        run: python -m unittest tests.test_desktop tests.test_server tests.test_parsers tests.test_progress_and_info tests.test_infer
+        run: python -m unittest tests.test_desktop tests.test_server tests.test_parsers tests.test_progress_and_info tests.test_infer tests.test_procs tests.test_measure tests.test_updater
 
       - name: Build the app (PyInstaller)
         run: python -m PyInstaller --noconfirm --clean --log-level WARN packaging/enkefalos-iq.spec
@@ -117,6 +117,17 @@ jobs:
           if (-not (Test-Path $lnk)) { throw "no Start menu shortcut" }
           python packaging/smoke.py "$app" --expect-llama --port 8941
           if ($LASTEXITCODE -ne 0) { throw "installed app failed its checks" }
+          # the updater finds the newest published version (GitHub's /releases/latest redirect)
+          python -c "from quantizer import updater; v = updater.latest_version(); assert v, 'no version found'; print('newest published:', v)"
+          if ($LASTEXITCODE -ne 0) { throw "the updater cannot read the newest release" }
+          # the way the app updates itself: install over it with /update=1, then open it again
+          Start-Process -FilePath installer\Enkefalos-IQ-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/update=1","/relaunch=1" -Wait
+          Start-Sleep -Seconds 8
+          $p = Get-Process -Name "Enkefalos IQ" -ErrorAction SilentlyContinue
+          if (-not $p) { throw "the update did not open the app again" }
+          $p | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          "update over the installed app: done, and it opened again"
           Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
           Start-Sleep -Seconds 3
           if (Test-Path "$app\Enkefalos IQ.exe") { throw "uninstall left the app behind" }
@@ -152,7 +163,10 @@ jobs:
 
           The installer is not signed. If Windows shows "Windows protected your PC", click More info, then Run anyway.
           "@
-          gh release create "v$env:VERSION" installer/Enkefalos-IQ-Setup.exe --repo $env:REPO --title "Enkefalos IQ $env:VERSION" --notes $notes
+          # the app's updater checks its download against this
+          $sha = (Get-FileHash installer/Enkefalos-IQ-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("installer/Enkefalos-IQ-Setup.exe.sha256", "$sha  Enkefalos-IQ-Setup.exe`n")
+          gh release create "v$env:VERSION" installer/Enkefalos-IQ-Setup.exe installer/Enkefalos-IQ-Setup.exe.sha256 --repo $env:REPO --title "Enkefalos IQ $env:VERSION" --notes $notes
           if ($LASTEXITCODE -ne 0) { throw "Publishing failed. If v$env:VERSION exists already, raise __version__ in quantizer/__init__.py." }
 
       - name: Keep the screenshots
