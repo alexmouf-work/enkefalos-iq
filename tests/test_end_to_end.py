@@ -92,6 +92,36 @@ class EndToEndTest(unittest.TestCase):
             self.assertFalse(again.work_dir.exists(), "a finished job removes its working folder")
             self.assertGreater(before, 0)
 
+    def test_pause_in_importance_then_resume(self):
+        """Paused while measuring importance, the job carries on from the last saved piece, not from the start."""
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(jobs, "PAUSED_FILE", Path(out) / "settings" / "paused.json"):
+            opts = {"source": MODEL, "output_dir": out, "type": "Q4_K_M", "imatrix": True, "chunks": 48}
+            j = jobs.Job(jobs.Options.from_dict(opts), modelinfo.inspect(MODEL), {})
+            j.start()
+            imx = next(s for s in j.stages if s.key == "imatrix")
+            deadline = time.time() + 300
+            while imx.done < jobs.PART_EVERY * 2 + 1 and j.thread.is_alive() and time.time() < deadline:
+                time.sleep(0.05)
+            j.pause()
+            j.thread.join(60)
+            self.assertEqual(j.state, "paused")
+            self.assertEqual(imx.state, "paused")
+            rec = jobs.read_paused()
+            self.assertEqual(rec["stage"], "Measure importance")
+
+            again = jobs.Job(jobs.Options.from_dict(rec["options"]), jobs.model_from_dict(rec["model"]), {})
+            start = again._imatrix_part_from()
+            self.assertGreaterEqual(start, jobs.PART_EVERY * 2)
+            again.start()
+            again.thread.join(300)
+            snap = again.snapshot()
+            self.assertEqual(snap["state"], "done", snap["error"])
+            self.assertIn(f"Carrying on after piece {start} of 48.", snap["log"])
+            self.assertTrue(Path(snap["output"]["path"]).is_file())
+            self.assertIsNone(jobs.read_paused(), "a finished job forgets the pause")
+
+
 if __name__ == "__main__":
     unittest.main()
 

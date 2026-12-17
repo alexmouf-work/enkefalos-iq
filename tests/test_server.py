@@ -61,6 +61,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(body)["settings"], {"theme": "dark"})
 
+    def test_pause_and_resume_with_nothing_paused(self):
+        code, _, body = self.call("/api/paused")
+        self.assertEqual((code, json.loads(body)), (200, {"paused": None}))
+        self.assertEqual(self.call("/api/pause", {})[0], 200)          # no job: nothing to do
+        self.assertEqual(self.call("/api/resume", {})[0], 404)
+        self.assertEqual(self.call("/api/paused/discard", {})[0], 200)
+
+    def test_version_font_is_served(self):
+        code, headers, body = self.call("/fonts/Spectral-Regular.woff2")
+        self.assertEqual(code, 200)
+        self.assertEqual(body[:4], b"wOF2")
+
     def test_static_files_stay_inside_web(self):
         self.assertEqual(self.call("/../app.py")[0], 404)
         self.assertEqual(self.call("/%2e%2e/app.py")[0], 404)

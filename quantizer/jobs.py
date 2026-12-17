@@ -24,11 +24,54 @@ log = logging.getLogger("quantizer.jobs")
 
 ROOT = bundle.ROOT
 DEFAULT_CALIBRATION = ROOT / "calibration" / "default.txt"
+FAST_CONVERT = ROOT / "converter" / "fast_convert.py"   # runs llama.cpp's converter with hard-disk-friendly reads
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
 CHECKPOINT = "progress.json"   # in the working folder: the stages finished, and where the last run stopped
 JOB_LOG = "job.log"
+IMATRIX_PART = "imatrix.part.gguf"   # the importance measured so far, written every few pieces: a pause carries on
+PART_EVERY = 4                       # pieces between two writes of IMATRIX_PART
+PAUSED_FILE: Path | None = None   # the paused job's record (tests set a path); else paused.json with the settings
+
+
+def paused_path() -> Path:
+    return PAUSED_FILE or system.SETTINGS_DIR / "paused.json"
+
+
+def read_paused() -> dict | None:
+    """The paused job's record, or None. A record whose working folder is gone is removed."""
+    try:
+        rec = json.loads(paused_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or not isinstance(rec.get("options"), dict) or not isinstance(rec.get("model"), dict):
+        clear_paused()
+        return None
+    if not Path(str(rec.get("work_dir", ""))).is_dir():
+        clear_paused()
+        return None
+    return rec
+
+
+def clear_paused(work_dir: Path | None = None) -> None:
+    """Remove the paused record (only when it is for work_dir, if given)."""
+    if work_dir is not None:
+        try:
+            rec = json.loads(paused_path().read_text(encoding="utf-8"))
+            if str(rec.get("work_dir")) != str(work_dir):
+                return
+        except (OSError, ValueError, AttributeError):
+            pass
+    try:
+        paused_path().unlink()
+    except OSError:
+        pass
+
+
+def model_from_dict(d: dict) -> modelinfo.ModelInfo:
+    names = {f for f in modelinfo.ModelInfo.__dataclass_fields__}
+    return modelinfo.ModelInfo(**{k: v for k, v in d.items() if k in names})
 
 
 def work_dir_for(out_dir: Path, source: str, name: str) -> Path:
@@ -130,7 +173,7 @@ class Stage:
     kind: str
     unit: str
     work: float | None = None          # expected total, in unit (a guess until the program says)
-    state: str = "waiting"             # waiting, running, done, failed, cancelled, skipped
+    state: str = "waiting"             # waiting, running, done, failed, cancelled, paused, skipped
     done: float = 0
     total: float | None = None
     phase: str | None = None
@@ -160,6 +203,7 @@ class Job:
         self.lock = threading.RLock()
         self.proc: subprocess.Popen | None = None
         self.cancelled = threading.Event()
+        self.pausing = threading.Event()           # set with cancelled: stop, but as a pause
         self.measured: dict[str, float] = {}       # kind -> rate seen in this job
         self.out_dir = Path(os.path.expanduser(options.output_dir))
         self.work_dir = work_dir_for(self.out_dir, options.source, info.name)
@@ -271,6 +315,14 @@ class Job:
         if p is not None:
             procs.kill_tree(p)
 
+    def pause(self) -> None:
+        """Stop now and keep everything a later run can carry on from. The app can then be closed."""
+        self.pausing.set()
+        self.cancel()
+
+    def _stopped_state(self) -> str:
+        return "paused" if self.pausing.is_set() else "cancelled"
+
     def _say(self, text: str) -> None:
         with self.lock:
             if self.log and "%|" in text and "%|" in self.log[-1] and text[:8] == self.log[-1][:8]:
@@ -300,7 +352,7 @@ class Job:
                     getattr(self, f"_stage_{stage.key}")(stage)
                 with self.lock:
                     if self.cancelled.is_set():
-                        stage.state = "cancelled"
+                        stage.state = self._stopped_state()
                         break
                     stage.state = "done"
                     stage.ended = time.monotonic()
@@ -315,10 +367,7 @@ class Job:
                             self.measured.setdefault("quantize", r)
             with self.lock:
                 if self.cancelled.is_set():
-                    self.state = "cancelled"
-                    for s in self.stages:
-                        if s.state in ("waiting", "running"):
-                            s.state = "cancelled"
+                    self._mark_stopped()
                 else:
                     self.state = "done"
         except JobError as e:
@@ -329,7 +378,7 @@ class Job:
         finally:
             self.ended = time.monotonic()
             if self.state != "done":
-                where = next((s for s in self.stages if s.state in ("failed", "cancelled")), None)
+                where = next((s for s in self.stages if s.state in ("failed", "cancelled", "paused")), None)
                 self._checkpoint(last={"stage": where.key if where else None,
                                        "title": where.title if where else None,
                                        "state": self.state, "error": self.error})
@@ -338,14 +387,36 @@ class Job:
             else:
                 log.info("job %s %s", self.id, self.state)
             self._cleanup(partial=self.state != "done")
+            if self.state == "paused":
+                self._write_paused(where)
+            elif not self.demo:
+                clear_paused(self.work_dir)
+
+    def _mark_stopped(self) -> None:
+        st = self._stopped_state()
+        self.state = st
+        for s in self.stages:
+            if s.state == "running" or (s.state == "waiting" and st == "cancelled"):
+                s.state = st
+
+    def _write_paused(self, where: "Stage | None") -> None:
+        if self.demo:
+            return
+        rec = {"options": self.options.__dict__, "model": self.info.to_dict(), "work_dir": str(self.work_dir),
+               "stage": where.title if where else None, "at": time.time(), "fraction": self._shown}
+        try:
+            path = paused_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(rec, indent=1), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as e:
+            log.warning("could not save the paused job: %s", e)
 
     def _fail(self, message: str) -> None:
         with self.lock:
             if self.cancelled.is_set():
-                self.state = "cancelled"
-                for s in self.stages:
-                    if s.state in ("waiting", "running"):
-                        s.state = "cancelled"
+                self._mark_stopped()
                 return
             self.state = "failed"
             self.error = message
@@ -368,7 +439,7 @@ class Job:
             if not self.options.keep_work:
                 shutil.rmtree(self.work_dir, ignore_errors=True)
             return
-        keep = {CHECKPOINT, JOB_LOG, "download"} | {Path(e["path"]).name for e in self._saved_entries()}
+        keep = {CHECKPOINT, JOB_LOG, "download", IMATRIX_PART} | {Path(e["path"]).name for e in self._saved_entries()}
         for f in self.work_dir.iterdir():
             if f.name not in keep:
                 try:
@@ -394,9 +465,8 @@ class Job:
         if stage.key == "copy":
             return e.get("type") == self.measure_type
         if stage.key == "imatrix":
-            on = f"copy:{self.measure_type}" if any(s.key == "copy" for s in self.stages) else "model"
             return (e.get("chunks") == self.options.chunks and e.get("calibration") == self.options.calibration
-                    and e.get("measured_on") == on)
+                    and e.get("measured_on") == self._measured_on())
         return stage.key == "convert"
 
     def _use_saved(self) -> None:
@@ -553,8 +623,11 @@ class Job:
         src = getattr(self, "_downloaded", None) or Path(self.info.source)
         outtype = "f16" if self.info.precision == "F16" else "bf16"
         out = self.work_dir / f"{self.info.name}-{outtype.upper()}.gguf"
-        self._exec(stage, [tools.converter_python(self.settings), tools.converter(self.settings), str(src), "--outtype", outtype,
-                           "--outfile", str(out)], parsers.ConvertParser())
+        run = [tools.converter_python(self.settings)]
+        if FAST_CONVERT.is_file():
+            run.append(str(FAST_CONVERT))
+        self._exec(stage, run + [tools.converter(self.settings), str(src), "--outtype", outtype, "--outfile", str(out)],
+                   parsers.ConvertParser())
         if self.cancelled.is_set():
             return
         self.model_gguf = out
@@ -585,14 +658,60 @@ class Job:
                    parsers.QuantizeParser(self.elements))
         self.measure_gguf = out
 
+    def _measured_on(self) -> str:
+        return f"copy:{self.measure_type}" if any(s.key == "copy" for s in self.stages) else "model"
+
+    def _imatrix_part_from(self) -> int:
+        """Pieces already measured in IMATRIX_PART for this same measurement (0: start again)."""
+        part = self.work_dir / IMATRIX_PART
+        e = (self.saved.get("partial") or {}).get("imatrix")
+        want = {"chunks": self.options.chunks, "calibration": self.options.calibration, "measured_on": self._measured_on()}
+        if not part.is_file() or not isinstance(e, dict) or any(e.get(k) != v for k, v in want.items()):
+            return 0
+        try:
+            n = int(modelinfo.read_gguf(part)["meta"].get("imatrix.chunk_count") or 0)
+        except (modelinfo.InspectError, OSError, ValueError, TypeError, EOFError, UnicodeDecodeError):
+            return 0
+        return n if 0 < n < self.options.chunks else 0
+
     def _stage_imatrix(self, stage: Stage) -> None:
         model = self.measure_gguf or self._source_gguf()
         calib = self.options.calibration or str(DEFAULT_CALIBRATION)
+        part = self.work_dir / IMATRIX_PART
         out = self.work_dir / "imatrix.gguf"
-        stage.total = self.options.chunks
-        self._exec(stage, [tools.program(self.settings, "llama-imatrix"), "-m", str(model), "-f", calib, "-o",
-                           str(out), "--chunks", str(self.options.chunks)],
-                   parsers.ImatrixParser())
+        chunks = self.options.chunks
+        stage.total = chunks
+        start = self._imatrix_part_from()
+        if not start:
+            part.unlink(missing_ok=True)
+        with self.lock:
+            stage.done = start
+        self.saved.setdefault("partial", {})["imatrix"] = {
+            "chunks": chunks, "calibration": self.options.calibration, "measured_on": self._measured_on()}
+        self._checkpoint()
+
+        def run(start: int) -> None:
+            cmd = [tools.program(self.settings, "llama-imatrix"), "-m", str(model), "-f", calib, "-o", str(part),
+                   "--output-frequency", str(PART_EVERY)]
+            if start:
+                self._say(f"Carrying on after piece {start} of {chunks}.")
+                cmd += ["--in-file", str(part), "--chunk", str(start)]
+            cmd += ["--chunks", str(chunks - start)]
+            self._exec(stage, cmd, parsers.ImatrixParser(base=start, total=chunks))
+
+        try:
+            run(start)
+        except JobError as e:
+            if not start or self.cancelled.is_set():
+                raise
+            # the saved part could not be read (it was being written when the app stopped): measure from the start
+            self._say(f"Could not carry on ({e}). Measuring from the start.")
+            part.unlink(missing_ok=True)
+            run(0)
+        if self.cancelled.is_set():
+            return
+        os.replace(part, out)
+        (self.saved.get("partial") or {}).pop("imatrix", None)
         self.imatrix_path = out
 
     def _output_name(self) -> Path:
@@ -687,7 +806,7 @@ class Job:
                 tot = s.total or s.work
                 if s.state == "done":
                     frac = 1.0
-                elif tot and s.state in ("running", "failed", "cancelled"):
+                elif tot and s.state in ("running", "failed", "cancelled", "paused"):
                     frac = max(0.0, min(1.0, s.done / tot))
                 rows.append({
                     "key": s.key, "title": s.title, "state": s.state, "unit": s.unit, "phase": s.phase,
@@ -699,7 +818,7 @@ class Job:
             frac = self._shown = max(self._shown, frac)
             if self.state == "done":
                 frac, left = 1.0, 0.0
-            elif self.state in ("failed", "cancelled"):
+            elif self.state in ("failed", "cancelled", "paused"):
                 left = None
             return {
                 "id": self.id, "state": self.state, "error": self.error, "demo": self.demo,

@@ -174,11 +174,24 @@ Then click **Check again**. The token is kept with your settings and goes only t
 
 The time left is a guess at the start. It improves when each program reports its speed. The result shows in Infer's model list.
 
+**Pause.** Click **Pause** while a job runs. The app stops at once and keeps all that it finished. You can then close the app. **Resume** stays on the Quantize page, also after a restart, until you start the job again or discard it. If you close the app while a job runs, the app pauses the job.
+
+What a pause keeps:
+
+| Step | After Resume |
+|---|---|
+| Download | Carries on with the file it was downloading. Finished files are not downloaded again. |
+| Measure importance | Carries on from the last saved piece. The app saves the measurement every 4 pieces. |
+| Convert, smaller copy, quantize | Starts that step again. The steps before it are kept. |
+
+**Conversion on a hard disk.** The app runs llama.cpp's converter through `converter/fast_convert.py`. It reads each weight in one large read, and on a hard disk it reads and writes in turns. The output is the same, byte for byte. On one hard disk, a conversion takes at least the time to read and write the whole model once. See [docs/converter-speed.md](docs/converter-speed.md).
+
 ## Files the app makes
 
 - Settings, chats, memory and the log file: `~/.enkefalos-iq` (on Windows, `C:\Users\<you>\.enkefalos-iq`). Set `QUANTIZER_HOME` to use another folder.
 - Cloned repositories: `~/.enkefalos-iq/repos`.
-- Quantize working files: a folder `.quantizer-work-<id>` in the output folder. The app deletes it at the end, unless you turn on "Keep working files".
+- Quantize working files: a folder `.enkefalos-work-<model>-<id>` in the output folder. The app deletes it at the end, unless you turn on "Keep working files". A stopped or paused job keeps it, so the job can carry on.
+- The paused job: `paused.json` in the settings folder.
 
 ## Security
 

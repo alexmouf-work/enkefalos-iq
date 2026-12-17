@@ -114,6 +114,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/job":
             job = self.state.job
             return self._json({"job": job.snapshot() if job else None})
+        if path == "/api/paused":
+            return self._json({"paused": None if self.state.demo else jobs.read_paused()})
         path = "/" + PAGES[path] if path in PAGES else path
         f = (WEB / path.lstrip("/")).resolve()
         if WEB not in f.parents or not f.is_file():
@@ -186,6 +188,16 @@ class Handler(BaseHTTPRequestHandler):
                 if job and job.state == "running":
                     job.cancel()
                 return self._json({"ok": True})
+            if path == "/api/pause":
+                job = self.state.job
+                if job and job.state == "running":
+                    job.pause()
+                    job.wait(timeout=20)
+                return self._json({"job": job.snapshot() if job else None})
+            if path == "/api/resume":
+                return self._resume()
+            if path == "/api/paused/discard":
+                return self._discard_paused()
             if path == "/api/clear":
                 with self.state.lock:
                     if self.state.job and self.state.job.state != "running":
@@ -272,6 +284,40 @@ class Handler(BaseHTTPRequestHandler):
         if job.work_dir.name.startswith(".enkefalos-work-") and job.work_dir.is_dir():
             shutil.rmtree(job.work_dir, ignore_errors=True)
         return self._json({"ok": True})
+
+    def _resume(self) -> None:
+        """Start the paused job again: it carries on from what it saved."""
+        job = self.state.job
+        if job and job.state == "paused":
+            body, info = dict(job.options.__dict__), job.info
+        else:
+            rec = jobs.read_paused()
+            if not rec:
+                return self._error("Nothing is paused.", 404)
+            body = rec["options"]
+            try:
+                info = jobs.model_from_dict(rec["model"])
+            except TypeError:
+                jobs.clear_paused()
+                return self._error("The paused job could not be read. Start it again from the setup page.")
+        self.state.last_info[info.source] = info
+        return self._start(body)
+
+    def _discard_paused(self) -> None:
+        """Forget the paused job and remove what it saved."""
+        with self.state.lock:
+            rec = jobs.read_paused()
+            job = self.state.job
+            if job and job.state == "running":
+                return self._error("A job is running.", 409)
+            if job and job.state == "paused":
+                self.state.job = None
+            jobs.clear_paused()
+            if rec:
+                wd = Path(rec["work_dir"])
+                if wd.name.startswith(".enkefalos-work-") and wd.is_dir():
+                    shutil.rmtree(wd, ignore_errors=True)
+            return self._json({"ok": True})
 
     def _start(self, body: dict) -> None:
         with self.state.lock:

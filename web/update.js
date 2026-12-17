@@ -65,10 +65,22 @@
     room();
   }
 
+  // the running version, very small at the foot on the right (app.css .vtag)
+  function tag(u) {
+    if (!u || !u.current) return;
+    let t = document.querySelector('.vtag');
+    if (!t) {
+      t = document.createElement('span');
+      t.className = 'vtag';
+      document.body.appendChild(t);
+    }
+    t.textContent = `v${u.current}`;
+  }
+
   async function poll() {
     try {
       const r = await fetch('/api/update');
-      if (r.ok) render(await r.json());
+      if (r.ok) { const u = await r.json(); tag(u); render(u); }
     } catch (e) { /* the app is closing */ }
   }
 

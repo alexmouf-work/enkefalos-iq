@@ -65,19 +65,23 @@ class ImatrixParser(Parser):
     _total = re.compile(r"computing over (\d+) chunks")
     _chunk = re.compile(r"\[(\d+)\][\d.]+(?:e[+-]?\d+)?,")
 
-    def __init__(self) -> None:
+    def __init__(self, base: int = 0, total: int | None = None) -> None:
         super().__init__()
         self.phase = "Loading"
+        self.base = base            # pieces measured by an earlier run that this one carries on from
+        self.done = base
+        if total:
+            self.total = total
 
     def feed(self, segment: str) -> bool:
         changed = False
         m = self._total.search(segment)
         if m:
-            self.total = int(m.group(1))
+            self.total = self.base + int(m.group(1))
             self.phase = "Measuring"
             changed = True
         for m in self._chunk.finditer(segment):
-            k = int(m.group(1))
+            k = self.base + int(m.group(1))
             if k > self.done:
                 self.done = k
                 changed = True

@@ -74,6 +74,8 @@ def main() -> int:
         check("chat page", "chat.js" in str(call(base, "/chat")))
         check("quantize page", "Quantize" in str(call(base, "/quantize")))
         check("logo", len(urllib.request.urlopen(base + "/logo-256.png", timeout=10).read()) > 10_000)
+        check("fast converter shipped", any(a.app.rglob("converter/fast_convert.py")))
+        check("version label font", urllib.request.urlopen(base + "/fonts/Spectral-Regular.woff2", timeout=10).status == 200)
         upd = call(base, "/api/update")
         check("updater answers", isinstance(upd, dict) and upd.get("current") == state.get("version", upd.get("current")),
               json.dumps(upd)[:300])

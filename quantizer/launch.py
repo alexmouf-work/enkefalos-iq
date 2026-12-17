@@ -28,7 +28,7 @@ def stop(httpd, say=print) -> None:
     state = httpd.RequestHandlerClass.state
     job = state.job
     if job and job.state == "running":
-        say("Stopping the running job...")
-        job.cancel()
+        say("Pausing the running job, so it can carry on later...")
+        job.pause()
         job.wait(timeout=15)
     state.infer.shutdown()

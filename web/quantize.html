@@ -32,6 +32,12 @@
     <section id="setup" class="col">
       <h1>Quantize a model</h1>
 
+      <div class="notice zcard paused-box" id="pausedBox" hidden>
+        <div class="notice-t"><b id="pausedTitle">Paused</b><span class="zq" id="pausedText"></span></div>
+        <button class="zb" type="button" id="pausedDiscard">Discard</button>
+        <button class="zb zgo" type="button" id="pausedResume">Resume</button>
+      </div>
+
       <div class="notice zcard" id="toolsNotice" hidden>
         <div class="notice-t"><b id="toolsTitle">llama.cpp not found</b><span class="zq" id="toolsText"></span></div>
         <button class="zb" type="button" data-open-settings>Settings</button>
@@ -175,6 +181,8 @@
 
       <div class="go-row">
         <button class="zb" type="button" id="cancelBtn">Cancel</button>
+        <button class="zb" type="button" id="pauseBtn">Pause</button>
+        <button class="zb zbig zgo" type="button" id="resumeBtn" hidden>Resume</button>
         <button class="zb" type="button" id="againBtn" hidden>Quantize another</button>
         <button class="zb zbig zgo" type="button" id="openBtn" hidden>Open folder</button>
       </div>

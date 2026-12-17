@@ -411,7 +411,7 @@ function startBody() {
 
 // ---- progress saved by an earlier run of the same model into the same folder ----------------------
 
-const LAST = { failed: 'stopped with an error', cancelled: 'was cancelled', running: 'was interrupted' };
+const LAST = { failed: 'stopped with an error', cancelled: 'was cancelled', paused: 'was paused', running: 'was interrupted' };
 
 function refreshSaved() {
   clearTimeout(ui.savedTimer);
@@ -502,6 +502,7 @@ const STATE = {
   done: ['Done', 't-green'],
   failed: ['Failed', 't-red'],
   cancelled: ['Cancelled', ''],
+  paused: ['Paused', 't-acc'],
 };
 
 function unitText(s) {
@@ -525,7 +526,7 @@ function renderJob(j) {
   const label = o.mode === 'size' ? `${o.size_gb} GB` : o.type;
   const st = STATE[j.state] || STATE.running;
   $('runTitle').textContent = j.state === 'done' ? 'Done' : j.state === 'failed' ? 'Stopped by an error'
-    : j.state === 'cancelled' ? 'Cancelled' : `Quantizing ${m.name}`;
+    : j.state === 'cancelled' ? 'Cancelled' : j.state === 'paused' ? 'Paused' : `Quantizing ${m.name}`;
   $('runSub').textContent = `${m.name} → ${label} · ${o.output_dir}`;
   const tag = $('runState');
   tag.className = `t ${st[1]}`;
@@ -536,7 +537,7 @@ function renderJob(j) {
   const bar = $('bar');
   bar.querySelector('i').style.width = `${j.state === 'done' ? 100 : (j.fraction || 0) * 100}%`;
   bar.setAttribute('aria-valuenow', String(pct));
-  bar.className = `bar big ${j.state === 'running' ? 'live' : j.state === 'failed' ? 'failed' : j.state === 'cancelled' ? 'stopped' : ''}`;
+  bar.className = `bar big ${j.state === 'running' ? 'live' : j.state === 'failed' ? 'failed' : j.state === 'cancelled' || j.state === 'paused' ? 'stopped' : ''}`;
   const cur = j.stages.find((s) => s.state === 'running');
   $('heroPhase').textContent = cur ? (cur.phase ? `${cur.title} · ${cur.phase}` : cur.title) : '';
 
@@ -569,12 +570,20 @@ function renderJob(j) {
   }
   $('runErr').hidden = j.state !== 'failed';
   if (j.state === 'failed') $('runErr').textContent = j.error || 'It stopped.';
-  const stopped = j.state === 'failed' || j.state === 'cancelled';
+  const stopped = j.state === 'failed' || j.state === 'cancelled' || j.state === 'paused';
   $('runNote').hidden = !stopped || j.demo;
-  if (stopped) $('runNote').textContent = `What finished is saved in ${j.work_dir}. Start the same model into the same folder to carry on.`;
+  if (j.state === 'paused') {
+    const at = j.stages.find((s) => s.state === 'paused');
+    $('runNote').textContent = `Progress is saved in ${j.work_dir}. You can close the app. Resume carries on${at ? ` from ${at.title}` : ''}.`;
+  } else if (stopped) {
+    $('runNote').textContent = `What finished is saved in ${j.work_dir}. Start the same model into the same folder to carry on.`;
+  }
 
-  $('cancelBtn').hidden = j.state !== 'running';
-  $('againBtn').hidden = j.state === 'running';
+  const live = j.state === 'running';
+  $('cancelBtn').hidden = !live;
+  $('pauseBtn').hidden = !live || ui.pausing;
+  $('resumeBtn').hidden = j.state !== 'paused';
+  $('againBtn').hidden = live;
   $('againBtn').textContent = done ? 'Quantize another' : 'Back';
   $('openBtn').hidden = !done || j.demo;
 }
@@ -593,6 +602,7 @@ function renderStages(stages) {
     title.append(el('b', null, s.title));
     if (s.state === 'running' && s.phase) title.append(el('span', 't', s.phase));
     if (s.state === 'cancelled') title.append(el('span', 't', 'Cancelled'));
+    if (s.state === 'paused') title.append(el('span', 't t-acc', 'Paused'));
     if (s.state === 'skipped') title.append(el('span', 't', 'Saved earlier'));
     let right = '';
     if (s.state === 'done') right = fmtClock(s.elapsed);
@@ -640,6 +650,73 @@ $('cancelBtn').addEventListener('click', async () => {
   poll();
 });
 
+$('pauseBtn').addEventListener('click', async () => {
+  const b = $('pauseBtn');
+  b.disabled = true;
+  b.textContent = 'Pausing…';
+  ui.pausing = true;
+  try {
+    const r = await api('/api/pause', {});
+    if (r.job) renderJob(r.job);
+  } catch (e) {
+    flash($('runErr'), e.message);
+  }
+  ui.pausing = false;
+  b.disabled = false;
+  b.textContent = 'Pause';
+  poll();
+});
+
+async function resume(button) {
+  button.disabled = true;
+  try {
+    const r = await api('/api/resume', {});
+    showRun(r.job);
+  } catch (e) {
+    flash($('runErr').hidden ? $('startErr') : $('runErr'), e.message);
+  }
+  button.disabled = false;
+}
+$('resumeBtn').addEventListener('click', () => resume($('resumeBtn')));
+$('pausedResume').addEventListener('click', () => resume($('pausedResume')));
+
+// a job paused earlier (in this run of the app or before it was closed): Resume stays until it is started again
+async function refreshPaused() {
+  let p = null;
+  try { p = (await api('/api/paused')).paused; } catch (e) { p = null; }
+  const box = $('pausedBox');
+  box.hidden = !p;
+  if (!p) return;
+  const o = p.options;
+  const label = o.mode === 'size' ? `${o.size_gb} GB` : o.type;
+  $('pausedTitle').textContent = `Paused: ${p.model.name} → ${label}`;
+  const parts = [];
+  if (p.stage) parts.push(`It stopped at ${p.stage}.`);
+  if (p.fraction) parts.push(`${Math.floor(p.fraction * 100)}% done.`);
+  parts.push(`Saved in ${p.work_dir}`);
+  $('pausedText').textContent = parts.join(' ');
+  const d = $('pausedDiscard');
+  d.textContent = 'Discard';
+  d.classList.remove('danger');
+}
+
+$('pausedDiscard').addEventListener('click', async () => {
+  const d = $('pausedDiscard');
+  if (!d.classList.contains('danger')) {
+    d.textContent = 'Discard now';
+    d.classList.add('danger');
+    setTimeout(() => { d.textContent = 'Discard'; d.classList.remove('danger'); }, 4000);
+    return;
+  }
+  try {
+    await api('/api/paused/discard', {});
+  } catch (e) {
+    flash($('startErr'), e.message);
+  }
+  refreshPaused();
+  refreshSaved();
+});
+
 async function backToSetup() {
   clearInterval(ui.polling);
   ui.polling = null;
@@ -648,6 +725,7 @@ async function backToSetup() {
   $('setup').hidden = false;
   document.title = 'Quantize · Enkefalos IQ';
   refreshStart();
+  refreshPaused();
 }
 $('againBtn').addEventListener('click', backToSetup);
 $('openBtn').addEventListener('click', async () => {
@@ -771,6 +849,7 @@ $('saveSettings').addEventListener('click', async () => {
     renderTypes();
     pollConverter();
     if (s.job) showRun(s.job);
+    else refreshPaused();
   } catch (e) {
     flash($('startErr'), 'Could not reach Enkefalos IQ. Close it and open it again.');
   }

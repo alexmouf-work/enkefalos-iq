@@ -106,3 +106,112 @@ class Resume(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def imatrix_part(path: Path, chunks: int) -> None:
+    """A GGUF header with imatrix.chunk_count, as llama-imatrix writes."""
+    import struct
+
+    def s(x: str) -> bytes:
+        b = x.encode()
+        return struct.pack("<Q", len(b)) + b
+    path.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + s("imatrix.chunk_count") + struct.pack("<II", 4, chunks))
+
+
+class Pause(Base):
+    def setUp(self):
+        super().setUp()
+        self.paused = mock.patch.object(jobs, "PAUSED_FILE", self.out / "settings" / "paused.json")
+        self.paused.start()
+
+    def tearDown(self):
+        self.paused.stop()
+        super().tearDown()
+
+    def run_until_paused(self, j, at="convert"):
+        """Run the job with fake stages; pause it while stage `at` runs."""
+        started = __import__("threading").Event()
+
+        def fake(stage):
+            if stage.key == at:
+                started.set()
+                j.cancelled.wait(5)
+                return
+            if stage.key == "download":
+                (j.work_dir / "download").mkdir(exist_ok=True)
+                j._downloaded = j.work_dir / "download"
+        with mock.patch.object(jobs.Job, "_stage_download", lambda self, st: fake(st)), \
+                mock.patch.object(jobs.Job, "_stage_convert", lambda self, st: fake(st)):
+            j.start()
+            self.assertTrue(started.wait(5))
+            j.pause()
+            j.wait(5)
+
+    def test_pause_keeps_progress_and_writes_the_record(self):
+        j = self.job(type="Q4_K_M")
+        self.run_until_paused(j)
+        self.assertEqual(j.state, "paused")
+        states = {s.key: s.state for s in j.stages}
+        self.assertEqual((states["download"], states["convert"], states["imatrix"]), ("done", "paused", "waiting"))
+        rec = jobs.read_paused()
+        self.assertEqual(rec["work_dir"], str(j.work_dir))
+        self.assertEqual(rec["stage"], "Convert to GGUF")
+        self.assertEqual(rec["options"]["type"], "Q4_K_M")
+        self.assertEqual(jobs.model_from_dict(rec["model"]), j.info)
+        self.assertEqual(jobs.read_checkpoint(j.work_dir, j.options.source)["last"]["state"], "paused")
+        self.assertTrue((j.work_dir / "download").is_dir(), "the download is kept")
+        self.assertEqual(j.snapshot()["state"], "paused")
+
+    def test_cancel_writes_no_record(self):
+        j = self.job()
+        with mock.patch.object(jobs.Job, "pause", jobs.Job.cancel):
+            self.run_until_paused(j)
+        self.assertEqual(j.state, "cancelled")
+        self.assertIsNone(jobs.read_paused())
+
+    def test_record_goes_when_the_folder_goes(self):
+        j = self.job()
+        self.run_until_paused(j)
+        self.assertIsNotNone(jobs.read_paused())
+        import shutil
+        shutil.rmtree(j.work_dir)
+        self.assertIsNone(jobs.read_paused())
+        self.assertFalse(jobs.PAUSED_FILE.exists())
+
+    def test_clear_only_for_its_own_folder(self):
+        j = self.job()
+        self.run_until_paused(j)
+        jobs.clear_paused(self.out / "other")
+        self.assertIsNotNone(jobs.read_paused())
+        jobs.clear_paused(j.work_dir)
+        self.assertIsNone(jobs.read_paused())
+
+
+class ImatrixPart(Base):
+    def test_carries_on_from_the_saved_part(self):
+        j = self.job(chunks=64)
+        j.work_dir.mkdir(parents=True)
+        imatrix_part(j.work_dir / jobs.IMATRIX_PART, 20)
+        j.saved["partial"] = {"imatrix": {"chunks": 64, "calibration": "", "measured_on": "model"}}
+        self.assertEqual(j._imatrix_part_from(), 20)
+
+    def test_starts_again_for_another_measurement_or_a_bad_file(self):
+        j = self.job(chunks=64)
+        j.work_dir.mkdir(parents=True)
+        part = j.work_dir / jobs.IMATRIX_PART
+        imatrix_part(part, 20)
+        j.saved["partial"] = {"imatrix": {"chunks": 32, "calibration": "", "measured_on": "model"}}
+        self.assertEqual(j._imatrix_part_from(), 0)
+        j.saved["partial"]["imatrix"]["chunks"] = 64
+        imatrix_part(part, 64)                      # already complete: nothing to carry on
+        self.assertEqual(j._imatrix_part_from(), 0)
+        part.write_bytes(b"GGUF\x03")               # cut short while it was written
+        self.assertEqual(j._imatrix_part_from(), 0)
+
+    def test_parser_counts_from_the_base(self):
+        from quantizer import parsers
+        p = parsers.ImatrixParser(base=20, total=64)
+        self.assertEqual((p.done, p.total), (20, 64))
+        p.feed("compute_imatrix: computing over 44 chunks, n_ctx=512")
+        p.feed("[1]5.12,[2]5.10,")
+        self.assertEqual((p.done, p.total), (22, 64))

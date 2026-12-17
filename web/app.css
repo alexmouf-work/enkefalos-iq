@@ -7,6 +7,14 @@
   font-display: swap;
   src: url('/fonts/InterVariable.woff2') format('woff2');
 }
+/* the version's face, as LEMMA's (lemma src/styles/tokens.css .vtag); Spectral, SIL Open Font License */
+@font-face {
+  font-family: 'Spectral';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/Spectral-Regular.woff2') format('woff2');
+}
 
 /* ---- tokens: dark (LEMMA src/styles/tokens.css) ---- */
 :root {
@@ -438,6 +446,15 @@ a.zli:hover b { color: var(--syn); }
 
 /* ---- saved progress (quantize) ---- */
 .saved-box { margin-top: 4px; }
+.paused-box { border-color: var(--syn); }
+.paused-box .zq { overflow-wrap: anywhere; }
+
+/* the version, very small at the window's foot on the right, as LEMMA's (lemma tokens.css .vtag, .vtag-fix) */
+.vtag {
+  position: fixed; right: 6px; bottom: 4px; z-index: 18; pointer-events: none; white-space: nowrap;
+  font-family: 'Spectral', Georgia, serif; font-size: 11px; line-height: 12px; letter-spacing: 0.04em; color: var(--t3);
+}
+body:has(.veil:not([hidden])) .vtag { visibility: hidden; }
 .saved-box .zq { overflow-wrap: anywhere; }
 .stage.skipped .st-t b { color: var(--t2); }
 .run-note { margin: 0; overflow-wrap: anywhere; }

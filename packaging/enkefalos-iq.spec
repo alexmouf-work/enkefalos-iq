@@ -7,7 +7,8 @@ from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 ICON = os.path.join(SPECPATH, "enkefalos-iq.ico")
-DATAS = [(os.path.join(ROOT, "web"), "web"), (os.path.join(ROOT, "calibration"), "calibration")]
+DATAS = [(os.path.join(ROOT, "web"), "web"), (os.path.join(ROOT, "calibration"), "calibration"),
+         (os.path.join(ROOT, "converter"), "converter")]
 HUB = collect_submodules("huggingface_hub")
 # heavy packages that huggingface_hub can use but the app never needs (the converter has its own environment)
 HEAVY = ["torch", "tensorflow", "jax", "transformers", "tokenizers", "safetensors", "numpy", "pandas", "pyarrow",

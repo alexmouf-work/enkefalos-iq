@@ -136,7 +136,9 @@ def _open_window(httpd, url: str) -> None:
     quitting = threading.Event()
 
     def ask_then_quit() -> None:
-        if window.create_confirmation_dialog("Quit Enkefalos IQ?", "A quantization is running. Quitting stops it."):
+        if window.create_confirmation_dialog(
+                "Quit Enkefalos IQ?", "A quantization is running. Quitting pauses it and saves its progress. "
+                "Resume it from Quantize when you open the app again."):
             quitting.set()
             window.destroy()
 
