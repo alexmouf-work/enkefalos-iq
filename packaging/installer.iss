@@ -6,7 +6,7 @@
 ; with the logo standing on its shadow, Inter in the picture. It follows Windows' light or dark setting.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.4"
+  #define AppVersion "0.1.5"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist\Enkefalos IQ"

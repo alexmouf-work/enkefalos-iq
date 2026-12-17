@@ -20,6 +20,7 @@ const ICON = {
   checklist: '<rect x="3.5" y="4.5" width="5" height="5" rx="1"/><path d="M3.8 15.6l1.5 1.5 2.9-3"/><path d="M11.5 7H20M11.5 15.5H20"/>',
   sidebar: '<rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M7.5 8.5v7" stroke-width="2.6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
+  dl: '<path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20h14"/>',
   up: '<path d="M6 15l6-6 6 6"/>',
   right: '<path d="M9 5l7 7-7 7"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',

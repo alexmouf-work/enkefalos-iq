@@ -297,3 +297,23 @@ textarea.zin { padding: 10px 12px; height: auto; resize: vertical; line-height: 
   .msg.user { max-width: 92%; }
   .comp-row .chip.ws span, .comp-row .chip.think span { display: none; }
 }
+
+/* download a model from Hugging Face (chat.js openHub) */
+.hub { gap: 14px; }
+.hub .hub-body { display: flex; flex-direction: column; gap: 12px; min-height: 120px; }
+.hub .hub-hint { font-size: 14px; }
+.hub .hub-wait { display: flex; align-items: center; gap: 10px; padding: 12px 2px; }
+.hub .hub-list { max-height: min(52vh, 480px); overflow-y: auto; }
+.hub .hub-item { width: 100%; border: 0; border-top: 1px solid var(--n600); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.hub .hub-item:first-child { border-top: 0; }
+.hub .hub-item:hover { background: var(--n700); }
+.hub .hub-item .ic { width: 16px; height: 16px; color: var(--t3); flex-shrink: 0; }
+.hub .hub-head { display: flex; align-items: center; gap: 12px; }
+.hub .hub-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hub .hub-title a { color: var(--t1); font-weight: 600; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub .hub-title a:hover { text-decoration: underline; }
+.hub .hub-title .zq { font-size: 13px; }
+.hub .zli .t { flex: none; }
+.hub .hub-dl { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.hub .hub-dl-t { display: flex; align-items: center; gap: 12px; }
+.hub .hub-where { margin: 0; overflow-wrap: anywhere; }

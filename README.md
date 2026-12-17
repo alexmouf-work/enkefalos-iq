@@ -146,6 +146,17 @@ Settings, Model:
 - **Context length:** "Automatic" lets llama.cpp choose a length that fits your memory.
 - **More llama-server options:** for example `--n-cpu-moe 20` keeps some expert weights in system memory.
 
+**Download a model.** Open the model menu and click **Download from Hugging Face…**. Search, for example "abliterated GGUF", or paste a name like `owner/name`. The window lists each GGUF file with its size and where it runs on this computer:
+
+| Label | Meaning |
+|---|---|
+| Fits on the graphics card | The whole model and its context fit in the card's memory. This is the fastest. |
+| Graphics card and memory | Part of the model runs from the computer's memory. It works, but it is slower. |
+| Memory only | No graphics card was found. |
+| Too large for this computer | It does not fit in the card and the memory together. |
+
+The file goes to the models folder, in a folder with the repository's name. The model list shows it, and **Load it** loads it. A stopped download carries on where it stopped. Without a models folder, the app makes one next to its settings (`~/.enkefalos-iq/models`).
+
 ## Quantize
 
 1. **Model:** paste a path, or click Folder… or File…. For a Hugging Face model, type its name, for example `Qwen/Qwen3-8B`.

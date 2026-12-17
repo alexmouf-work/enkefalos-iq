@@ -13,6 +13,7 @@ from urllib.parse import parse_qs
 from .. import store as storemod
 from .. import system, tools
 from .. import workspace as ws
+from . import hub
 from . import mcp as mcpmod
 from . import models
 from .chat import Turn
@@ -33,6 +34,7 @@ class InferApp:
         self.mcp = mcpmod.MCP()
         self.turns: dict[str, Turn] = {}
         self.clones: dict[str, ws.Clone] = {}
+        self.download = hub.Download()
         self.lock = threading.Lock()
 
     def settings(self) -> dict:
@@ -64,7 +66,17 @@ class InferApp:
             if self.turns.get(t.chat_id) is t:
                 del self.turns[t.chat_id]
 
+    def models_dir(self) -> str:
+        """Where downloads go: the models folder, or (when none is set) one next to the settings, which then
+        becomes the models folder."""
+        d = (self.settings().get("models_dir") or "").strip()
+        if not d:
+            d = str(system.SETTINGS_DIR / "models")
+            system.save_settings({"models_dir": d})
+        return d
+
     def shutdown(self) -> None:
+        self.download.cancel()
         for t in list(self.turns.values()):
             t.cancel()
         for c in self.clones.values():
@@ -113,6 +125,9 @@ def handle_get(app: InferApp, h, path: str, query: str):
     s = app.store
     if path == "/api/infer/state":
         return h._json(app.state())
+    if path == "/api/infer/hub":
+        return h._json({**app.download.snapshot(), "models_dir": app.settings().get("models_dir") or
+                        str(system.SETTINGS_DIR / "models")})
     if path == "/api/chats":
         return h._json({"chats": s.chats(q.get("project") or None)})
     m = re.fullmatch(r"/api/chats/(\w+)", path)
@@ -187,11 +202,31 @@ def handle_post(app: InferApp, h, path: str, body: dict):
         return _post(app, h, s, path, body)
     except Busy:
         return h._error("This chat is still working. Stop it first.", 409)
-    except (ws.WorkspaceError, RuntimeError_, mcpmod.MCPError) as e:
+    except (ws.WorkspaceError, RuntimeError_, mcpmod.MCPError, hub.HubError) as e:
         return h._error(str(e))
 
 
 def _post(app: InferApp, h, s, path: str, body: dict):
+    # ---- models from Hugging Face
+    if path.startswith("/api/infer/hub/"):
+        token = app.settings().get("hf_token") or None
+        what = path.removeprefix("/api/infer/hub/")
+        if what == "search":
+            return h._json({"results": hub.search(str(body.get("q") or ""), token)})
+        if what == "files":
+            return h._json(hub.files(str(body.get("repo") or ""), token))
+        if what == "download":
+            listing = hub.files(str(body.get("repo") or ""), token)    # the choice is checked against the repository
+            choice = next((c for c in listing["choices"] if c["key"] == body.get("choice")), None)
+            if choice is None:
+                return h._error("This file is not in the repository.")
+            if not choice["complete"]:
+                return h._error("Some parts of this file are missing from the repository.")
+            return h._json(app.download.start(listing["repo"], choice, app.models_dir(), token))
+        if what == "cancel":
+            app.download.cancel()
+            return h._json(app.download.snapshot())
+        return h._error("Not found", 404)
     # ---- chats
     if path == "/api/chats":
         settings = app.settings()

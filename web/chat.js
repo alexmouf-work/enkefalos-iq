@@ -61,6 +61,7 @@ function menu(anchor, items, { align = 'left', above = false } = {}) {
     b.addEventListener('click', (e) => { e.stopPropagation(); closeMenu(); it.run(); });
     m.append(b);
   }
+  m.anchor = anchor;   // the click that opened the menu also reaches the document: it must not close it
   document.body.append(m);
   const r = anchor.getBoundingClientRect();
   const w = m.offsetWidth, h = m.offsetHeight;
@@ -73,9 +74,11 @@ function menu(anchor, items, { align = 'left', above = false } = {}) {
   setTimeout(() => m.querySelector('button')?.focus(), 0);
   return m;
 }
-document.addEventListener('click', (e) => { if (openMenu && !openMenu.contains(e.target)) closeMenu(); });
+document.addEventListener('click', (e) => {
+  if (openMenu && !openMenu.contains(e.target) && !(openMenu.anchor && openMenu.anchor.contains(e.target))) closeMenu();
+});
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeMenu(); if (!$('settingsVeil').hidden) closeSettings(); }
+  if (e.key === 'Escape') { closeMenu(); if (!$('settingsVeil').hidden) closeSettings(); if (S.hubUi) S.hubUi.close(); }
 });
 
 function ask(title, { value = '', placeholder = '', okText = 'Save', multiline = false, danger = false, text = '' } = {}) {
@@ -113,6 +116,7 @@ function ask(title, { value = '', placeholder = '', okText = 'Save', multiline =
 // ---- state and the model chip -------------------------------------------------------------------
 
 async function loadState() {
+  if (!S.hub) pollHub();
   try {
     S.state = await api('/api/infer/state');
   } catch (e) {
@@ -170,6 +174,12 @@ function modelMenu(anchor, above, onPick) {
   if (st.runtime.state === 'ready' || st.runtime.state === 'loading') {
     items.push({ icon: 'x', text: 'Unload the model', sub: 'Frees its memory', run: async () => { await api('/api/infer/unload', {}); loadState(); } });
   }
+  const dl = S.hub;
+  if (dl && dl.state === 'downloading') {
+    const pct = dl.total ? Math.floor((100 * dl.done) / dl.total) : 0;
+    items.push({ icon: 'dl', text: `Downloading ${dl.name}`, sub: `${pct}% · ${fmtBytes(dl.done)} of ${fmtBytes(dl.total)}`, run: () => openHub() });
+  }
+  items.push({ icon: 'dl', text: 'Download from Hugging Face…', run: () => openHub() });
   items.push({ icon: 'folder', text: 'Models folder…', run: () => openSettings('model') });
   menu(anchor, items, { above });
 }
@@ -183,6 +193,187 @@ async function chooseModel(path) {
   await loadState();
   pollState();
   if (S.route.view === 'chat' || S.route.view === 'new') renderComposerChips();
+}
+
+// ---- download a model from Hugging Face -----------------------------------------------------------
+
+const FIT = {
+  gpu: ['Fits on the graphics card', 't-green'],
+  split: ['Graphics card and memory', 't-yel'],
+  cpu: ['Memory only', 't-yel'],
+  too_big: ['Too large for this computer', 't-red'],
+};
+
+let hubPoll = null;
+async function pollHub() {
+  clearTimeout(hubPoll);
+  try { S.hub = await api('/api/infer/hub'); } catch (e) { return; }
+  if (S.hubUi) renderHubStatus();
+  if (S.hub.state === 'downloading') hubPoll = setTimeout(pollHub, 1000);
+  else if (S.hubWasRunning) { S.hubWasRunning = false; loadState(); }
+  if (S.hub.state === 'downloading') S.hubWasRunning = true;
+}
+
+function openHub(start) {
+  if (S.hubUi) return;
+  const veil = el('div', 'veil');
+  const d = el('div', 'dialog zcard wide hub');
+  d.setAttribute('role', 'dialog');
+  d.setAttribute('aria-modal', 'true');
+  const h = el('div', 'dialog-h');
+  h.append(el('h2', null, 'Download from Hugging Face'));
+  const x = iconButton('x', 'Close');
+  h.append(x);
+  const row = el('div', 'field-row');
+  const q = el('input', 'zin');
+  q.placeholder = 'Search, or paste owner/name';
+  q.spellcheck = false;
+  const go = btn('Search', 'zb');
+  row.append(q, go);
+  const status = el('div', 'hub-status');
+  const body = el('div', 'hub-body');
+  const where = el('p', 'zq small hub-where');
+  d.append(h, row, status, body, where);
+  veil.append(d);
+  document.body.append(veil);
+  const close = () => { veil.remove(); S.hubUi = null; };
+  S.hubUi = { veil, q, body, status, where, close };
+  x.addEventListener('click', close);
+  veil.addEventListener('click', (e) => { if (e.target === veil) close(); });
+  const run = () => {
+    const v = q.value.trim();
+    if (!v) return;
+    if (/^(https:\/\/huggingface\.co\/)?[\w.-]+\/[\w.-]+\/?$/.test(v)) hubFiles(v.replace(/^https:\/\/huggingface\.co\//, '').replace(/\/$/, ''));
+    else hubSearch(v);
+  };
+  go.addEventListener('click', run);
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+  q.focus();
+  body.append(el('p', 'zq hub-hint', 'Search for a model, for example "abliterated GGUF", or paste a name like owner/name. Only repositories with GGUF files are listed.'));
+  pollHub();
+  if (start) { q.value = start; run(); }
+}
+
+function hubBusy(text) {
+  const b = clear(S.hubUi.body);
+  const r = el('div', 'hub-wait');
+  r.append(loader(), el('span', 'zq', text));
+  b.append(r);
+}
+
+async function hubSearch(text) {
+  if (!S.hubUi) return;
+  hubBusy('Searching…');
+  let r;
+  try { r = await api('/api/infer/hub/search', { q: text }); } catch (e) { return hubError(e.message); }
+  if (!S.hubUi) return;
+  const b = clear(S.hubUi.body);
+  if (!r.results.length) { b.append(el('p', 'zq hub-hint', 'Nothing found. Try other words.')); return; }
+  const list = el('div', 'zcard hub-list');
+  for (const m of r.results) {
+    const it = el('button', 'zli hub-item');
+    it.type = 'button';
+    const t = el('div', 'zli-t');
+    t.append(el('b', null, m.repo), el('span', null,
+      [`${fmtCount(m.downloads)} downloads`, `${fmtCount(m.likes)} likes`, m.updated && `updated ${m.updated}`].filter(Boolean).join(' · ')));
+    it.append(t, icon('right'));
+    it.addEventListener('click', () => hubFiles(m.repo, text));
+    list.append(it);
+  }
+  b.append(list);
+}
+
+function fmtCount(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(0)}k`;
+  return String(n || 0);
+}
+
+function hubError(text) {
+  if (!S.hubUi) return;
+  const b = clear(S.hubUi.body);
+  b.append(el('p', 'err', text));
+}
+
+async function hubFiles(repo, back) {
+  if (!S.hubUi) return;
+  hubBusy(`Reading ${repo}…`);
+  let r;
+  try { r = await api('/api/infer/hub/files', { repo }); } catch (e) { return hubError(e.message); }
+  if (!S.hubUi) return;
+  const b = clear(S.hubUi.body);
+  const head = el('div', 'hub-head');
+  if (back) head.append(btn('Back', 'zb small', () => hubSearch(back)));
+  const t = el('div', 'hub-title');
+  const a = el('a', null, r.repo);
+  a.href = r.card;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  t.append(a);
+  const facts = [r.params && `${fmtParams(r.params)} weights`, r.architecture,
+    r.vram && `your card: ${fmtBytes(r.vram)}`, r.ram && `memory: ${fmtBytes(r.ram)}`].filter(Boolean);
+  t.append(el('span', 'zq', facts.join(' · ')));
+  head.append(t);
+  b.append(head);
+  const list = el('div', 'zcard hub-list');
+  for (const c of r.choices) {
+    const row = el('div', 'zli');
+    const tt = el('div', 'zli-t');
+    tt.append(el('b', null, c.quant), el('span', null,
+      [fmtBytes(c.bytes), c.parts > 1 ? `${c.parts} parts` : '', c.folder, !c.complete ? 'parts missing' : ''].filter(Boolean).join(' · ')));
+    const f = FIT[c.fit] || FIT.split;
+    row.append(tt, tag(f[0], f[1]));
+    const dl = btn('Download', c.fit === 'too_big' ? 'zb' : 'zb zgo', async () => {
+      dl.disabled = true;
+      try { S.hub = await api('/api/infer/hub/download', { repo: r.repo, choice: c.key }); } catch (err) { toast(err.message); }
+      dl.disabled = false;
+      pollHub();
+    });
+    dl.disabled = !c.complete;
+    row.append(dl);
+    list.append(row);
+  }
+  b.append(list);
+}
+
+function renderHubStatus() {
+  const u = S.hubUi;
+  const h = S.hub;
+  clear(u.status);
+  u.where.textContent = h.models_dir ? `Models go to ${h.models_dir}. You can change the models folder in Settings.` : '';
+  if (!h || h.state === 'idle') return;
+  const box = el('div', 'zcard hub-dl');
+  const top = el('div', 'hub-dl-t');
+  const title = el('b', null, h.name || h.repo);
+  const pct = h.total ? Math.floor((100 * h.done) / h.total) : 0;
+  let sub = '';
+  if (h.state === 'downloading') {
+    sub = `${fmtBytes(h.done)} of ${fmtBytes(h.total)}${h.rate ? ` · ${fmtBytes(h.rate)}/s` : ''}${h.left ? ` · ${fmtShortLeft(h.left)} left` : ''}`;
+  } else if (h.state === 'done') sub = 'Downloaded. It is in the model list.';
+  else if (h.state === 'cancelled') sub = 'Cancelled. Download it again to carry on where it stopped.';
+  else if (h.state === 'failed') sub = h.error || 'The download stopped.';
+  const tx = el('div', 'zli-t');
+  tx.append(title, el('span', h.state === 'failed' ? 'err-l' : null, sub));
+  top.append(tx);
+  if (h.state === 'downloading') top.append(btn('Cancel', 'zb', async () => { await api('/api/infer/hub/cancel', {}); pollHub(); }));
+  if (h.state === 'done' && h.path) top.append(btn('Load it', 'zb zgo', async () => {
+    const veil = u.veil; veil.remove(); S.hubUi = null; await loadState(); chooseModel(h.path);
+  }));
+  box.append(top);
+  if (h.state === 'downloading') {
+    const bar = el('div', 'bar live');
+    const i = el('i');
+    i.style.width = `${pct}%`;
+    bar.append(i);
+    box.append(bar);
+  }
+  u.status.append(box);
+}
+
+function fmtShortLeft(s) {
+  if (s < 90) return `${Math.max(1, Math.round(s))} s`;
+  if (s < 5400) return `${Math.round(s / 60)} min`;
+  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }
 
 // ---- sidebar ------------------------------------------------------------------------------------

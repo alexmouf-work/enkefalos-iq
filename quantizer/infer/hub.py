@@ -1,0 +1,335 @@
+"""Infer: find GGUF models on Hugging Face and download one into the models folder.
+
+One download at a time. It runs in its own process (cancel = stop that process), resumes a stopped file, and puts
+the finished files in <models folder>/<repository name>/, where the model list finds them.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from .. import bundle, modelinfo, procs, system
+
+SPLIT = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
+QUANT = re.compile(r"(?<![A-Za-z0-9])((?:UD-)?(?:I?Q\d(?:_[A-Z0-9]+)*|BF16|F16|F32|MXFP4(?:_MOE)?|TQ\d_\d))"
+                   r"(?=[-_.]|$)", re.I)
+HF_ID = re.compile(r"^[\w.-]+/[\w.-]+$")
+NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+class HubError(Exception):
+    pass
+
+
+def _api(token: str | None):
+    try:
+        from huggingface_hub import HfApi
+    except ImportError as e:  # pragma: no cover - depends on the install
+        raise HubError("Hugging Face downloads need huggingface_hub: pip install huggingface_hub") from e
+    return HfApi(token=token or None)
+
+
+WAIT = 20.0   # seconds: Hugging Face may ask a busy client to wait a minute or more; the page should not hang
+
+
+def _within(seconds: float, fn, *args, **kwargs):
+    """fn's answer, or HubError after `seconds` (the call goes on in the background and its answer is dropped)."""
+    box: dict = {}
+
+    def run():
+        try:
+            box["value"] = fn(*args, **kwargs)
+        except BaseException as e:  # handed to the caller
+            box["error"] = e
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise HubError("Hugging Face is slow to answer, or asks to wait (too many requests). Try again in a minute."
+                       " Signing in with a token (Quantize settings) raises the limit.")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def search(query: str, token: str | None = None, limit: int = 20) -> list[dict]:
+    """GGUF repositories on Hugging Face that match, most downloaded first."""
+    q = query.strip()
+    if not q:
+        return []
+    try:
+        found = _within(WAIT, lambda: list(_api(token).list_models(search=q, filter="gguf", sort="downloads",
+                                                                   limit=limit)))
+        out = []
+        for m in found:
+            when = getattr(m, "last_modified", None) or getattr(m, "created_at", None)
+            out.append({"repo": m.id, "downloads": getattr(m, "downloads", None) or 0,
+                        "likes": getattr(m, "likes", None) or 0, "updated": when.isoformat()[:10] if when else None})
+        return out
+    except HubError:
+        raise
+    except Exception as e:
+        raise HubError(f"Could not reach Hugging Face: {e}") from e
+
+
+def quant_of(name: str) -> str:
+    base = SPLIT.sub(".gguf", name.split("/")[-1])[:-5]
+    found = QUANT.findall(base)
+    return found[-1].upper() if found else base
+
+
+def choices(siblings: list[tuple[str, int]]) -> list[dict]:
+    """The GGUF files of a repository, as things to download: one file, or all parts of a split file."""
+    groups: dict[str, dict] = {}
+    for name, size in siblings:
+        if not name.lower().endswith(".gguf"):
+            continue
+        low = name.lower()
+        if "mmproj" in low or "imatrix" in low or low.split("/")[-1].startswith(("mtp-", "dspark-")):
+            continue                                       # helper files, not a model to talk to
+        m = SPLIT.search(name)
+        key = name[: m.start()] if m else name
+        g = groups.setdefault(key, {"key": key, "name": key.split("/")[-1].removesuffix(".gguf"), "files": [], "sizes": {},
+                                    "bytes": 0, "parts": int(m.group(2)) if m else 1,
+                                    "folder": "/".join(key.split("/")[:-1])})
+        g["files"].append(name)
+        g["sizes"][name] = size or 0
+        g["bytes"] += size or 0
+    out = []
+    for g in groups.values():
+        g["files"].sort()
+        g["complete"] = len(g["files"]) == g["parts"]
+        g["quant"] = quant_of(g["files"][0])
+        out.append(g)
+    return sorted(out, key=lambda g: g["bytes"])
+
+
+def fit(size: int, vram: int | None, ram: int | None) -> str:
+    """Where a model of this size runs: 'gpu' (all on the graphics card), 'split' (card and memory), 'cpu'
+    (memory only, no card found) or 'too_big'. Leaves room for the context and the system."""
+    need = size + 1.5e9
+    if vram and need <= vram * 0.95:
+        return "gpu"
+    room = (vram or 0) * 0.9 + (ram or 0) * 0.7
+    if need <= room:
+        return "split" if vram else "cpu"
+    return "too_big"
+
+
+def files(repo: str, token: str | None = None) -> dict:
+    repo = repo.strip().strip("/")
+    if repo.startswith("https://huggingface.co/"):
+        repo = "/".join(repo.removeprefix("https://huggingface.co/").split("/")[:2])
+    if not HF_ID.match(repo):
+        raise HubError("Type a model name like owner/name, or search for one.")
+    try:
+        from huggingface_hub.utils import GatedRepoError, RepositoryNotFoundError
+    except ImportError as e:  # pragma: no cover
+        raise HubError("Hugging Face downloads need huggingface_hub: pip install huggingface_hub") from e
+    api = _api(token)
+    try:
+        info = _within(WAIT, api.model_info, repo, files_metadata=True)
+    except HubError:
+        raise
+    except GatedRepoError as e:
+        raise HubError("This model is gated. Open its page on Hugging Face, accept the terms, and add your token "
+                       "in Quantize's settings.") from e
+    except RepositoryNotFoundError as e:
+        raise HubError("No model with this name, or it is private.") from e
+    except Exception as e:
+        raise HubError(f"Could not reach Hugging Face: {e}") from e
+    sib = [(s.rfilename, s.size or 0) for s in (info.siblings or [])]
+    ch = choices(sib)
+    if not ch:
+        raise HubError("This repository has no GGUF files to talk to. Quantize can make one from its weights.")
+    vram, ram = system.total_vram(), system.total_ram()
+    for c in ch:
+        c["fit"] = fit(c["bytes"], vram, ram)
+    gg = getattr(info, "gguf", None) or {}
+    return {"repo": info.id, "choices": ch, "params": gg.get("total") if isinstance(gg, dict) else None,
+            "architecture": gg.get("architecture") if isinstance(gg, dict) else None,
+            "gated": bool(getattr(info, "gated", False)), "vram": vram, "ram": ram,
+            "card": f"https://huggingface.co/{info.id}"}
+
+
+def target_folder(models_dir: str, repo: str) -> Path:
+    return Path(os.path.expanduser(models_dir)) / modelinfo.safe_name(repo.split("/")[-1])
+
+
+CODE = (
+    "import sys\n"
+    "from huggingface_hub import hf_hub_download\n"
+    "repo, folder = sys.argv[1], sys.argv[2]\n"
+    "for f in sys.argv[3:]:\n"
+    "    print('file', f, flush=True)\n"
+    "    hf_hub_download(repo, f, local_dir=folder)\n"
+    "print('downloaded', flush=True)\n"
+)
+
+
+class Download:
+    """The one download in progress (or the last one)."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.state = "idle"           # idle, downloading, done, failed, cancelled
+        self.repo = self.name = self.error = None
+        self.folder: Path | None = None
+        self.files: list[str] = []
+        self.total = 0
+        self.done = 0
+        self.rate: float | None = None
+        self.path: str | None = None   # the model file to load (the first part of a split file)
+        self.sizes: dict[str, int] = {}
+        self.proc: subprocess.Popen | None = None
+        self.cancelled = threading.Event()
+        self.started = 0.0
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            left = (self.total - self.done) / self.rate if self.rate and self.total > self.done else None
+            return {"state": self.state, "repo": self.repo, "name": self.name, "error": self.error,
+                    "folder": str(self.folder) if self.folder else None, "total": self.total, "done": self.done,
+                    "rate": self.rate, "left": left, "path": self.path}
+
+    def start(self, repo: str, choice: dict, models_dir: str, token: str | None) -> dict:
+        with self.lock:
+            if self.state == "downloading":
+                raise HubError("A download is running. Wait for it, or cancel it.")
+            folder = target_folder(models_dir, repo)
+            free = system.free_disk(folder)
+            need = int(choice["bytes"]) - _have(folder, choice["files"])
+            if free is not None and need > free - 1e9:
+                raise HubError(f"Not enough free space in {folder.parent}: it needs {need / 1e9:.1f} GB, "
+                               f"{free / 1e9:.1f} GB is free.")
+            self.state, self.repo, self.name, self.error = "downloading", repo, choice["name"], None
+            self.folder, self.files, self.total, self.done = folder, list(choice["files"]), int(choice["bytes"]), 0
+            self.sizes = {f: int((choice.get("sizes") or {}).get(f, 0)) for f in self.files}
+            self.rate, self.path, self.started = None, None, time.monotonic()
+            self.cancelled.clear()
+        threading.Thread(target=self._run, args=(token,), daemon=True, name="hub-download").start()
+        return self.snapshot()
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+        p = self.proc
+        if p is not None:
+            procs.kill_tree(p)
+
+    def _bytes_now(self) -> int:
+        """Bytes of the chosen files so far: finished files, and the parts being downloaded."""
+        size = 0
+        names = {Path(f).name for f in self.files}
+        for f in self.files:
+            for p in (self.folder / f, self.folder / Path(f).name):
+                if p.is_file():
+                    size += p.stat().st_size
+                    break
+        cache = self.folder / ".cache" / "huggingface" / "download"
+        for dp, _, fs in os.walk(cache):
+            for f in fs:
+                if f.endswith(".incomplete") and any(f.startswith(n) or f.startswith(n + ".") for n in names):
+                    try:
+                        size += os.path.getsize(os.path.join(dp, f))
+                    except OSError:
+                        pass
+        return size
+
+    def _measure(self, stop: threading.Event) -> None:
+        samples: list[tuple[float, int]] = []
+        while not stop.wait(0.5):
+            try:
+                size = self._bytes_now()
+            except OSError:
+                continue
+            now = time.monotonic()
+            samples = [s for s in samples if now - s[0] <= 10] + [(now, size)]
+            with self.lock:
+                self.done = min(size, self.total)
+                if len(samples) > 1 and samples[-1][0] - samples[0][0] >= 2 and size > samples[0][1]:
+                    self.rate = (size - samples[0][1]) / (samples[-1][0] - samples[0][0])
+
+    def _run(self, token: str | None) -> None:
+        stop = threading.Event()
+        watcher = threading.Thread(target=self._measure, args=(stop,), daemon=True)
+        tail: list[str] = []
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            watcher.start()
+            env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+            if token:
+                env["HF_TOKEN"] = token
+            todo = [f for f in self.files if not _complete(self.folder, f, self.sizes.get(f))]
+            self.proc = subprocess.Popen([bundle.python(), "-c", CODE, self.repo, str(self.folder), *todo],
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                         env=env, creationflags=NO_WINDOW, start_new_session=sys.platform != "win32",
+                                         text=True, encoding="utf-8", errors="replace")
+            if self.cancelled.is_set():
+                procs.kill_tree(self.proc)
+            for line in self.proc.stdout:
+                line = line.strip()
+                if line:
+                    tail = (tail + [line])[-20:]
+            code = self.proc.wait()
+            self.proc = None
+            if self.cancelled.is_set():
+                with self.lock:
+                    self.state = "cancelled"
+                return
+            if code != 0:
+                why = [t for t in tail if "Error" in t or "error" in t] or tail[-3:]
+                raise HubError("The download stopped: " + " / ".join(why[-3:]))
+            first = self._flatten()
+            with self.lock:
+                self.state, self.done, self.path = "done", self.total, str(first)
+        except Exception as e:
+            with self.lock:
+                self.state = "cancelled" if self.cancelled.is_set() else "failed"
+                self.error = str(e)
+        finally:
+            stop.set()
+
+    def _flatten(self) -> Path:
+        """Files from a subfolder of the repository go straight into the model's folder, where the list finds them."""
+        moved = []
+        for f in self.files:
+            src = self.folder / f
+            dst = self.folder / Path(f).name
+            if src != dst and src.is_file():
+                os.replace(src, dst)
+            moved.append(dst)
+        for f in self.files:   # remove the now empty subfolders
+            parts = Path(f).parts[:-1]
+            for i in range(len(parts), 0, -1):
+                try:
+                    (self.folder / Path(*parts[:i])).rmdir()
+                except OSError:
+                    break
+        # The download notes are only for resuming a part file. A finished download does not need them.
+        shutil.rmtree(self.folder / ".cache", ignore_errors=True)
+        return sorted(moved)[0]
+
+
+def _complete(folder: Path, name: str, size: int | None) -> bool:
+    """Already here, whole: in the model's folder (after an earlier download) or in its subfolder."""
+    for p in (folder / Path(name).name, folder / name):
+        if p.is_file() and size and p.stat().st_size == size:
+            return True
+    return False
+
+
+def _have(folder: Path, names: list[str]) -> int:
+    n = 0
+    for f in names:
+        for p in (folder / f, folder / Path(f).name):
+            if p.is_file():
+                n += p.stat().st_size
+                break
+    return n

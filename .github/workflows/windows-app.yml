@@ -52,7 +52,7 @@ jobs:
         run: |
           python -m pip install -q numpy
           python -c "import sys; sys.path.insert(0, 'converter'); import fast_convert as f; print('C: disk kind:', f.disk_kind('C:\\'))"
-          python -m unittest tests.test_desktop tests.test_server tests.test_parsers tests.test_progress_and_info tests.test_infer tests.test_procs tests.test_measure tests.test_updater tests.test_resume tests.test_fast_convert tests.test_finder
+          python -m unittest tests.test_desktop tests.test_server tests.test_parsers tests.test_progress_and_info tests.test_infer tests.test_procs tests.test_measure tests.test_updater tests.test_resume tests.test_fast_convert tests.test_finder tests.test_hub
 
       - name: Build the app (PyInstaller)
         run: python -m PyInstaller --noconfirm --clean --log-level WARN packaging/enkefalos-iq.spec

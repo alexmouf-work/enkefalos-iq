@@ -1,0 +1,104 @@
+"""Infer: GGUF models from Hugging Face. Grouping and fit offline; a real download with EIQ_NET=1."""
+
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from quantizer.infer import hub
+
+
+class Choices(unittest.TestCase):
+    def test_groups_split_files_and_skips_helpers(self):
+        sib = [("big/Model-Q4_K_M-00001-of-00002.gguf", 10), ("big/Model-Q4_K_M-00002-of-00002.gguf", 5),
+               ("Model-Q6_K.gguf", 20), ("mmproj-BF16.gguf", 1), ("mtp-Model-Q8_0.gguf", 1),
+               ("Model.imatrix.gguf", 1), ("README.md", 1), ("half/X-Q8_0-00001-of-00003.gguf", 7)]
+        ch = {c["name"]: c for c in hub.choices(sib)}
+        self.assertEqual(set(ch), {"Model-Q4_K_M", "Model-Q6_K", "X-Q8_0"})
+        q4 = ch["Model-Q4_K_M"]
+        self.assertEqual((q4["bytes"], q4["parts"], q4["complete"], q4["quant"], q4["folder"]),
+                         (15, 2, True, "Q4_K_M", "big"))
+        self.assertFalse(ch["X-Q8_0"]["complete"])
+        self.assertEqual([c["name"] for c in hub.choices(sib)], ["X-Q8_0", "Model-Q4_K_M", "Model-Q6_K"])
+
+    def test_quant_names(self):
+        names = {"gemma-4-12b-heretic-Q6_K.gguf": "Q6_K", "a/UD-Q4_K_M/Qwen4-UD-Q4_K_M-00001-of-00002.gguf": "UD-Q4_K_M",
+                 "Huihui-Qwen3.5-9B-abliterated.IQ4_XS.gguf": "IQ4_XS", "x-bf16.gguf": "BF16", "y-MXFP4.gguf": "MXFP4"}
+        for n, q in names.items():
+            self.assertEqual(hub.quant_of(n), q, n)
+
+    def test_fit(self):
+        G = 1e9
+        self.assertEqual(hub.fit(9.8 * G, 12 * G, 32 * G), "gpu")          # Gemma 4 12B Q6_K on a 12 GB card
+        self.assertEqual(hub.fit(14.4 * G, 12 * G, 32 * G), "split")       # Qwen3.8 27B IQ4_XS
+        self.assertEqual(hub.fit(38 * G, 12 * G, 32 * G), "too_big")
+        self.assertEqual(hub.fit(5 * G, None, 32 * G), "cpu")
+
+    def test_names_and_urls(self):
+        with mock.patch.object(hub, "_api", side_effect=AssertionError("no network for a bad name")):
+            with self.assertRaises(hub.HubError):
+                hub.files("not a name")
+
+    def test_a_slow_answer_does_not_hang_the_page(self):
+        with mock.patch.object(hub, "WAIT", 0.3), \
+                mock.patch.object(hub, "_api", return_value=mock.Mock(list_models=lambda **k: time.sleep(3) or [])):
+            start = time.time()
+            with self.assertRaises(hub.HubError):
+                hub.search("anything")
+            self.assertLess(time.time() - start, 2)
+
+    def test_flatten_and_skip_finished(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = hub.Download()
+            dl.folder = Path(d)
+            dl.files = ["a/b/M-00001-of-00002.gguf", "a/b/M-00002-of-00002.gguf"]
+            for f in dl.files:
+                (dl.folder / f).parent.mkdir(parents=True, exist_ok=True)
+                (dl.folder / f).write_bytes(b"x" * 5)
+            (dl.folder / ".cache" / "huggingface").mkdir(parents=True)
+            first = dl._flatten()
+            self.assertEqual(first.name, "M-00001-of-00002.gguf")
+            self.assertTrue((dl.folder / "M-00002-of-00002.gguf").is_file())
+            self.assertFalse((dl.folder / "a").exists(), "empty subfolders are removed")
+            self.assertFalse((dl.folder / ".cache").exists(), "download notes are removed")
+            self.assertTrue(hub._complete(dl.folder, dl.files[0], 5))
+            self.assertFalse(hub._complete(dl.folder, dl.files[0], 6))
+
+
+@unittest.skipUnless(os.environ.get("EIQ_NET") == "1", "set EIQ_NET=1 to download from Hugging Face")
+class RealDownload(unittest.TestCase):
+    def run_download(self, repo, key, folder):
+        listing = hub.files(repo)
+        choice = next(c for c in listing["choices"] if c["key"] == key)
+        dl = hub.Download()
+        dl.start(listing["repo"], choice, folder, None)
+        end = time.time() + 300
+        while dl.snapshot()["state"] == "downloading" and time.time() < end:
+            time.sleep(0.5)
+        snap = dl.snapshot()
+        self.assertEqual(snap["state"], "done", snap["error"])
+        self.assertEqual(snap["done"], choice["bytes"])
+        return snap, choice
+
+    def test_one_file_then_a_split_file_from_a_subfolder(self):
+        from quantizer.infer import models
+        with tempfile.TemporaryDirectory() as d:
+            snap, _ = self.run_download("aladar/tiny-random-LlamaForCausalLM-GGUF", "tiny-random-LlamaForCausalLM.gguf", d)
+            self.assertTrue(Path(snap["path"]).is_file())
+            snap, choice = self.run_download("ggml-org/models-moved", "tinyllamas/split/stories15M", d)
+            self.assertEqual(Path(snap["path"]).name, "stories15M-00001-of-00003.gguf")
+            self.assertEqual(Path(snap["path"]).parent, Path(d) / "models-moved")
+            found = {m["file"]: m for m in models.scan([d])}
+            self.assertIn("stories15M-00001-of-00003.gguf", found)
+            self.assertEqual(found["stories15M-00001-of-00003.gguf"]["parts"], 3)
+            self.assertIn("tiny-random-LlamaForCausalLM.gguf", found)
+
+    def test_search(self):
+        r = hub.search("tiny-random-LlamaForCausalLM-GGUF")
+        self.assertTrue(any(x["repo"] == "aladar/tiny-random-LlamaForCausalLM-GGUF" for x in r))
+
+
+if __name__ == "__main__":
+    unittest.main()
