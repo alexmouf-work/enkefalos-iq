@@ -310,9 +310,10 @@ async function hubFiles(repo, back) {
   a.target = '_blank';
   a.rel = 'noopener';
   t.append(a);
-  const facts = [r.params && `${fmtParams(r.params)} weights`, r.architecture,
-    r.vram && `your card: ${fmtBytes(r.vram)}`, r.ram && `memory: ${fmtBytes(r.ram)}`].filter(Boolean);
+  const facts = [r.params && `${fmtParams(r.params)} weights`, r.architecture].filter(Boolean);
+  const mine = [r.vram ? `${fmtBytes(r.vram)} graphics card` : 'no graphics card found', r.ram && `${fmtBytes(r.ram)} memory`].filter(Boolean);
   t.append(el('span', 'zq', facts.join(' · ')));
+  t.append(el('span', 'zq', 'This computer: ' + mine.join(', ')));
   head.append(t);
   b.append(head);
   const list = el('div', 'zcard hub-list');
