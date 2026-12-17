@@ -174,13 +174,21 @@ Then click **Check again**. The token is kept with your settings and goes only t
 
 The time left is a guess at the start. It improves when each program reports its speed. The result shows in Infer's model list.
 
+**Already on this computer.** The Quantize page lists the models that are already in the output folder, and in its subfolders to 3 levels:
+
+- **Saved job:** a job that stopped, for example after its download. Click **Continue**. The app does not download the model again, and it does not ask Hugging Face.
+- **Folder:** a model folder with `config.json` and `.safetensors` files, for example one that you downloaded yourself. The list tells you when files are missing.
+- **GGUF:** a `.gguf` file.
+
+Click **Look in…** to search another folder too. The app remembers that folder.
+
 **Pause.** Click **Pause** while a job runs. The app stops at once and keeps all that it finished. You can then close the app. **Resume** stays on the Quantize page, also after a restart, until you start the job again or discard it. If you close the app while a job runs, the app pauses the job.
 
 What a pause keeps:
 
 | Step | After Resume |
 |---|---|
-| Download | Carries on with the file it was downloading. Finished files are not downloaded again. |
+| Download | Carries on with the file it was downloading. The app does not download finished files again. |
 | Measure importance | Carries on from the last saved piece. The app saves the measurement every 4 pieces. |
 | Convert, smaller copy, quantize | Starts that step again. The steps before it are kept. |
 

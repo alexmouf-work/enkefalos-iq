@@ -7,6 +7,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from quantizer import jobs, system
 
@@ -67,6 +68,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("/api/pause", {})[0], 200)          # no job: nothing to do
         self.assertEqual(self.call("/api/resume", {})[0], 404)
         self.assertEqual(self.call("/api/paused/discard", {})[0], 200)
+
+    def test_found_and_offline_continue(self):
+        from tests.test_finder import model_dir
+        from quantizer import jobs
+        with tempfile.TemporaryDirectory() as d:
+            work = jobs.work_dir_for(Path(d), "org/m", "m")
+            model_dir(work / "download")
+            (work / jobs.CHECKPOINT).write_text(json.dumps(
+                {"source": "org/m", "name": "m", "stages": {"download": {"done": True, "path": "download"}}}))
+            code, _, body = self.call("/api/found", {"dir": d})
+            found = json.loads(body)["found"]
+            self.assertEqual((code, found[0]["kind"], found[0]["source"]), (200, "saved", "org/m"))
+            code, _, body = self.call("/api/inspect", {"source": "org/m", "saved": str(work)})
+            r = json.loads(body)
+            self.assertEqual((code, r["model"]["kind"], r.get("from_saved")), (200, "hf", True))
+            code, _, body = self.call("/api/saved", {"source": "org/m", "output_dir": d})
+            self.assertEqual(json.loads(body)["saved"]["next"], "Convert to GGUF")
+        self.assertEqual(json.loads(self.call("/api/found", {"dir": "relative/path"})[2])["found"], [])
 
     def test_version_font_is_served(self):
         code, headers, body = self.call("/fonts/Spectral-Regular.woff2")

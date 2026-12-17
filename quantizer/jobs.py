@@ -520,7 +520,8 @@ class Job:
             return
         if last is not None:
             self.saved["last"] = {**last, "at": time.time()}
-        self.saved.update(source=self.options.source, name=self.info.name, updated=time.time())
+        self.saved.update(source=self.options.source, name=self.info.name, updated=time.time(),
+                          model=self.info.to_dict())
         try:
             self.work_dir.mkdir(parents=True, exist_ok=True)
             tmp = self.work_dir / (CHECKPOINT + ".tmp")

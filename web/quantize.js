@@ -152,7 +152,7 @@ function clearModel() {
   refreshStart();
 }
 
-async function inspect(source) {
+async function inspect(source, saved) {
   const seq = ++ui.inspectSeq;
   $('model').hidden = false;
   $('modelErr').hidden = true;
@@ -163,7 +163,7 @@ async function inspect(source) {
   $('modelLoading').hidden = false;
   $('modelLoading').replaceChildren(loader().firstChild);
   try {
-    const r = await api('/api/inspect', { source });
+    const r = await api('/api/inspect', saved ? { source, saved } : { source });
     if (seq !== ui.inspectSeq) return;
     ui.model = r.model;
     ui.presets = r.presets;
@@ -351,9 +351,9 @@ $('resetCalib').addEventListener('click', () => {
 });
 $('pickOut').addEventListener('click', async () => {
   const p = await pick('folder', $('outDir').value);
-  if (p) { $('outDir').value = p; refreshStart(); }
+  if (p) { $('outDir').value = p; refreshStart(); refreshFound(); }
 });
-$('outDir').addEventListener('input', refreshStart);
+$('outDir').addEventListener('input', () => { refreshStart(); refreshFound(); });
 
 // ---- start --------------------------------------------------------------------------------------
 
@@ -441,6 +441,105 @@ function refreshSaved() {
     renderGo();
   }, 250);
 }
+
+// ---- models already on the disk: in the output folder, and in a folder chosen with Look in… --------
+
+function parentOf(p) {
+  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+  return i > 0 ? p.slice(0, i) : p;
+}
+
+function refreshFound() {
+  clearTimeout(ui.foundTimer);
+  ui.foundTimer = setTimeout(async () => {
+    const dir = $('outDir').value.trim();
+    let r = { found: [] };
+    if (dir || ui.modelDir) {
+      try { r = await api('/api/found', { dir, extra: ui.modelDir || '' }); } catch (e) { r = { found: [], error: e.message }; }
+    }
+    renderFound(r, dir);
+  }, 300);
+}
+
+function foundRow(f) {
+  const row = el('div', 'zli');
+  const t = el('div', 'zli-t');
+  const parts = [];
+  let tag = '';
+  let label = 'Use';
+  if (f.kind === 'saved') {
+    tag = 'Saved job';
+    label = 'Continue';
+    t.append(el('b', '', f.source));
+    parts.push(f.downloaded ? 'Downloaded' : 'Download not finished');
+    const more = f.done_titles.filter((x) => x !== 'Download');
+    if (more.length) parts.push(`saved: ${more.join(', ')}`);
+    if (f.last && f.last.title && f.last.state !== 'done') parts.push(`stopped at ${f.last.title}`);
+    parts.push(fmtBytes(f.bytes));
+  } else {
+    tag = f.kind === 'gguf' ? 'GGUF' : 'Folder';
+    t.append(el('b', '', f.name));
+    if (f.kind === 'folder') parts.push(`${f.files} file${f.files === 1 ? '' : 's'}`);
+    parts.push(fmtBytes(f.bytes));
+    if (!f.complete) parts.push(f.missing ? `${f.missing} file${f.missing === 1 ? '' : 's'} missing` : 'not complete');
+  }
+  t.append(el('span', '', parts.join(' · ')));
+  t.append(el('span', 'where', f.path));
+  row.append(t, el('span', `t ${f.kind === 'saved' ? 't-acc' : ''}`, tag));
+  const b = el('button', `zb${f.kind === 'saved' ? ' zgo' : ''}`, label);
+  b.type = 'button';
+  b.addEventListener('click', () => useFound(f));
+  row.append(b);
+  return row;
+}
+
+function renderFound(r, dir) {
+  const list = $('foundList');
+  list.replaceChildren();
+  const found = r.found || [];
+  if (!found.length) {
+    const where = [dir, ui.modelDir].filter(Boolean).join(' and ');
+    list.append(el('div', 'found-empty', where ? `No models found in ${where}. Click Look in… to choose another folder.`
+      : 'Choose an output folder below, or click Look in… to choose a folder with models.'));
+    return;
+  }
+  const shown = ui.foundAll ? found : found.slice(0, 6);
+  shown.forEach((f) => list.append(foundRow(f)));
+  if (found.length > shown.length) {
+    const more = el('button', 'found-more', `Show all ${found.length}`);
+    more.type = 'button';
+    more.addEventListener('click', () => { ui.foundAll = true; renderFound(r, dir); });
+    list.append(more);
+  }
+  if (r.complete === false) list.append(el('div', 'found-empty', 'The folder is large: only part of it was searched.'));
+}
+
+function setSourceMode(mode, value) {
+  ui.srcMode = mode;
+  segSelect(document.querySelector('[data-src]').parentElement, 'src', mode);
+  $('localRow').hidden = mode !== 'local';
+  $('hfRow').hidden = mode !== 'hf';
+  (mode === 'local' ? $('sourceLocal') : $('sourceHf')).value = value;
+}
+
+function useFound(f) {
+  if (f.kind === 'saved') {
+    // carry on the saved job: the same model into the same output folder finds what it saved
+    $('outDir').value = parentOf(f.path);
+    const hf = !/^([A-Za-z]:|[\\/])/.test(f.source);
+    setSourceMode(hf ? 'hf' : 'local', f.source);
+    inspect(f.source, f.path);
+  } else {
+    setSourceMode('local', f.path);
+    inspect(f.path);
+  }
+  $('model').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+$('foundLook').addEventListener('click', async () => {
+  const p = await pick('folder', ui.modelDir || $('outDir').value);
+  if (p) { ui.modelDir = p; ui.foundAll = false; refreshFound(); }
+});
 
 function renderGo() {
   $('startBtn').textContent = ui.saved ? 'Continue' : 'Quantize';
@@ -726,6 +825,7 @@ async function backToSetup() {
   document.title = 'Quantize · Enkefalos IQ';
   refreshStart();
   refreshPaused();
+  refreshFound();
 }
 $('againBtn').addEventListener('click', backToSetup);
 $('openBtn').addEventListener('click', async () => {
@@ -845,11 +945,13 @@ $('saveSettings').addEventListener('click', async () => {
     ui.hfUser = s.settings.hf_token ? (s.settings.hf_user || 'your account') : '';
     renderHf();
     if (s.settings.last_output) $('outDir').value = s.settings.last_output;
+    ui.modelDir = s.settings.model_dir || '';
     renderTools(s.tools);
     renderTypes();
     pollConverter();
     if (s.job) showRun(s.job);
     else refreshPaused();
+    refreshFound();
   } catch (e) {
     flash($('startErr'), 'Could not reach Enkefalos IQ. Close it and open it again.');
   }

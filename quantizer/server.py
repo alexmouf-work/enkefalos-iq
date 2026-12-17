@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import os
 import shutil
 import threading
 from http import HTTPStatus
@@ -12,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import __version__, bundle, convsetup, jobs, modelinfo, presets, system, tools, updater
+from . import __version__, bundle, convsetup, finder, jobs, modelinfo, presets, system, tools, updater
 from .infer import api as infer_api
 
 WEB = bundle.ROOT / "web"
@@ -181,6 +182,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._start(body)
             if path == "/api/saved":
                 return self._saved(body)
+            if path == "/api/found":
+                return self._found(body)
             if path == "/api/saved/discard":
                 return self._discard(body)
             if path == "/api/cancel":
@@ -227,8 +230,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(f"Something went wrong. Details: {system.LOG_FILE}", 500)
         return self._error("Not found", 404)
 
+    def _found(self, body: dict) -> None:
+        """Models already on the disk: in the output folder, and in the folder chosen with Look in…"""
+        folders = [str(body.get("dir") or "").strip()]
+        extra = str(body.get("extra") or "").strip()
+        if extra:
+            folders.append(extra)
+            system.save_settings({"model_dir": extra})
+        found, seen, complete = [], set(), True
+        for d in folders:
+            if not d or not Path(os.path.expanduser(d)).is_absolute():
+                continue
+            r = finder.find(d)
+            complete = complete and r["complete"]
+            for f in r["found"]:
+                if f["path"] not in seen:
+                    seen.add(f["path"])
+                    found.append({**f, "root": r["root"]})
+        return self._json({"found": found, "complete": complete})
+
     def _inspect(self, body: dict) -> None:
         source = str(body.get("source") or "")
+        saved = str(body.get("saved") or "").strip()
+        info = finder.saved_model(saved, source) if saved else None   # a saved job: no need to ask Hugging Face
+        if info is not None:
+            self._remember(source, info)
+            return self._json({"model": info.to_dict(), "presets": presets.as_dicts(info.params), "free": None,
+                               "from_saved": True})
         try:
             info = modelinfo.inspect(source, system.load_settings().get("hf_token") or None)
         except modelinfo.GatedError as e:
@@ -237,13 +265,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(str(e))
         except OSError as e:
             return self._error(f"Could not read it: {e.strerror or e}")
+        self._remember(source, info)
+        return self._json({"model": info.to_dict(), "presets": presets.as_dicts(info.params),
+                           "free": system.free_disk(source) if info.kind != "hf" else None})
+
+    def _remember(self, source: str, info: "modelinfo.ModelInfo") -> None:
         remembered = self.state.last_info
         remembered.pop(source.strip(), None)
         remembered[source.strip()] = info
         while len(remembered) > MAX_REMEMBERED:
             remembered.pop(next(iter(remembered)))
-        return self._json({"model": info.to_dict(), "presets": presets.as_dicts(info.params),
-                           "free": system.free_disk(source) if info.kind != "hf" else None})
 
     def _hf_token(self, body: dict) -> None:
         """Save a Hugging Face token after Hugging Face accepts it; an empty one signs out."""

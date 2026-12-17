@@ -100,7 +100,7 @@ def describe() -> dict:
 
 SETTING_KEYS = (
     # Quantize
-    "llama_bin", "llama_src", "converter_python", "last_output", "theme", "hf_token", "hf_user",
+    "llama_bin", "llama_src", "converter_python", "last_output", "model_dir", "theme", "hf_token", "hf_user",
     # Infer: model and server
     "model", "models_dir", "ctx_size", "server_args", "temperature", "top_p", "thinking", "max_steps", "auto_compact",
     # Infer: what the model may use
