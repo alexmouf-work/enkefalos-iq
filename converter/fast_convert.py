@@ -157,18 +157,23 @@ class Reader:
 
 def spins(path: Path) -> bool | None:
     """True for a hard disk (it pays for every head movement), False for an SSD, None when the system will not say."""
+    return disk_kind(path)[0]
+
+
+def disk_kind(path: Path) -> tuple[bool | None, str]:
+    """spins() and why: what the system answered."""
     try:
         if sys.platform == "win32":
             import ctypes
             from ctypes import wintypes
             drive = os.path.splitdrive(str(Path(path).resolve()))[0]
             if not drive or drive.startswith("\\\\"):
-                return None
+                return None, f"no drive letter in {path}"
             k32 = ctypes.WinDLL("kernel32", use_last_error=True)
             k32.CreateFileW.restype = wintypes.HANDLE
             h = k32.CreateFileW(f"\\\\.\\{drive}", 0, 3, None, 3, 0, None)   # no access needed for a query
             if h in (None, wintypes.HANDLE(-1).value):
-                return None
+                return None, f"cannot open {drive} (error {ctypes.get_last_error()})"
             try:
                 class Query(ctypes.Structure):
                     _fields_ = [("PropertyId", ctypes.c_int), ("QueryType", ctypes.c_int), ("Extra", ctypes.c_ubyte * 1)]
@@ -180,17 +185,19 @@ def spins(path: Path) -> bool | None:
                 got = wintypes.DWORD()
                 ok = k32.DeviceIoControl(wintypes.HANDLE(h), 0x2D1400, ctypes.byref(q), ctypes.sizeof(q),
                                          ctypes.byref(r), ctypes.sizeof(r), ctypes.byref(got), None)
-                return bool(r.IncursSeekPenalty) if ok else None
+                if not ok:
+                    return None, f"{drive} does not say (error {ctypes.get_last_error()})"
+                return bool(r.IncursSeekPenalty), f"{drive}: seek penalty {bool(r.IncursSeekPenalty)}"
             finally:
                 k32.CloseHandle(wintypes.HANDLE(h))
         st = os.stat(path)
         dev = Path(f"/sys/dev/block/{os.major(st.st_dev)}:{os.minor(st.st_dev)}")
         for q in (dev / "queue" / "rotational", dev.resolve().parent / "queue" / "rotational"):
             if q.is_file():
-                return q.read_text().strip() == "1"
-    except (OSError, ValueError, AttributeError):
-        return None
-    return None
+                return q.read_text().strip() == "1", f"{q}: {q.read_text().strip()}"
+    except (OSError, ValueError, AttributeError) as e:
+        return None, str(e)
+    return None, "no answer"
 
 
 def _outfile(argv: list[str]) -> Path | None:

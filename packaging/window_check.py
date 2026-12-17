@@ -88,6 +88,24 @@ def shot(folder: Path, name: str) -> None:
         print(f"      (no screenshot {name}: {e})")
 
 
+def wait_drawn(hwnd, seconds: float) -> bool:
+    """True once the top strip of the window holds more than one colour: the page has drawn its bar."""
+    try:
+        from PIL import ImageGrab
+    except ImportError:
+        time.sleep(8)
+        return True
+    end = time.time() + seconds
+    while time.time() < end:
+        x0, y0, x1, _ = rect(hwnd)
+        strip = ImageGrab.grab(bbox=(x0 + 8, y0 + 4, x1 - 8, y0 + 36)).convert("L")
+        lo, hi = strip.getextrema()
+        if hi - lo > 40:
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def main() -> int:
     app = Path(sys.argv[1])
     shots = Path(sys.argv[2] if len(sys.argv) > 2 else "shots")
@@ -103,7 +121,10 @@ def main() -> int:
     if not hwnd:
         proc.kill()
         return 1
-    time.sleep(8)                        # the page loads and draws its bar
+    # the page loads and draws its bar: wait until the bar's icons show (a cold start can take a while)
+    drawn = wait_drawn(hwnd, 90)
+    check("the page draws its title bar", drawn)
+    time.sleep(1.0)
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.5)
     s = scale(hwnd)
