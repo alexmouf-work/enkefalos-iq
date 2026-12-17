@@ -102,7 +102,8 @@ def work_folder(folder: Path) -> dict | None:
 def find(root: str | Path, max_depth: int = MAX_DEPTH, max_folders: int = MAX_FOLDERS,
          max_seconds: float = MAX_SECONDS) -> dict:
     """Models in root and its subfolders (to max_depth). Saved jobs first, then folders, then GGUF files."""
-    root = Path(os.path.expanduser(str(root or ""))).resolve() if root else None
+    # as given, made absolute: resolve() would swap a mapped drive letter for its network path
+    root = Path(os.path.abspath(os.path.expanduser(str(root)))) if root else None
     if not root or not root.is_dir():
         return {"root": str(root) if root else "", "found": [], "complete": True}
     found: list[dict] = []
