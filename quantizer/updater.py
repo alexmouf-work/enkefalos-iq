@@ -6,6 +6,8 @@ A newer version is downloaded in the background and checked against the SHA-256 
 
 Installing runs the Inno Setup installer silently. The installer waits until this copy of the app has ended (it
 holds the mutex RUNNING_MUTEX), installs over it, and starts the new version when asked (/relaunch=1).
+It installs into this copy's own folder (/DIR) and in this copy's own mode, read from the installer's record in the
+registry. An install for all users needs Windows' permission, so it installs only when the user presses Restart now.
 
 Only the installed Windows app updates itself. Run from the source, the app reports "off".
 """
@@ -80,15 +82,68 @@ def latest_version(base: str = BASE, timeout: float = 20) -> str | None:
     return m.group(1) if m else None
 
 
-def installed_for_all_users(install: Path) -> bool:
-    local = os.environ.get("LOCALAPPDATA")
-    if not local:
+APP_ID = "{F528ECFF-A267-4DB1-B678-66CF7A62061F}"   # installer.iss AppId
+UNINSTALL_KEY = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}_is1"
+
+
+def app_dir() -> Path:
+    """The folder of this copy of the app, as Windows names it (no resolve: a mapped or subst drive stays as it is)."""
+    return Path(os.path.abspath(sys.executable)).parent if bundle.FROZEN else bundle.INSTALL
+
+
+def registered_dirs() -> dict[str, str]:
+    """Where the installer recorded the app: {"user": folder} for an install for one user (HKCU),
+    {"all": folder} for an install for all users (HKLM). Both can exist."""
+    if sys.platform != "win32":
+        return {}
+    import winreg
+    out: dict[str, str] = {}
+    for mode, hive in (("user", winreg.HKEY_CURRENT_USER), ("all", winreg.HKEY_LOCAL_MACHINE)):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                with winreg.OpenKey(hive, UNINSTALL_KEY, 0, winreg.KEY_READ | view) as k:
+                    out[mode] = winreg.QueryValueEx(k, "Inno Setup: App Path")[0]
+                    break
+            except OSError:
+                continue
+    return out
+
+
+def _same_dir(a: str | Path, b: str | Path) -> bool:
+    norm = lambda p: os.path.normcase(os.path.abspath(str(p)))   # abspath also drops a trailing separator
+    return norm(a) == norm(b)
+
+
+def _writable(folder: Path) -> bool:
+    try:
+        probe = folder / f".eiq-write-test-{os.getpid()}"
+        probe.write_bytes(b"")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def install_mode(folder: Path, registered: dict[str, str] | None = None) -> str:
+    """How this copy was installed: "user" (no administrator rights needed) or "all" (all users).
+
+    The installer's own record decides. Without one, a folder this user can write to is a "user" install.
+    The folder alone is not enough: a one-user install can be in any folder the user chose, such as D:\\Apps."""
+    reg = registered_dirs() if registered is None else registered
+    for mode in ("user", "all"):
+        if reg.get(mode) and _same_dir(reg[mode], folder):
+            return mode
+    return "user" if _writable(folder) else "all"
+
+
+def running_as_admin() -> bool:
+    if sys.platform != "win32":
         return False
     try:
-        install.resolve().relative_to(Path(local).resolve())
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
         return False
-    except ValueError:
-        return True
 
 
 class Updater:
@@ -111,6 +166,8 @@ class Updater:
         self._stop = threading.Event()
         self._busy = threading.Lock()
         self._thread: threading.Thread | None = None
+        self.app_dir = app_dir()
+        self.mode = install_mode(self.app_dir) if self.enabled else "user"
 
     # ---- the schedule -------------------------------------------------------------------------------
 
@@ -222,17 +279,29 @@ class Updater:
 
     # ---- installing ---------------------------------------------------------------------------------
 
+    def needs_admin(self) -> bool:
+        """Installing over an install for all users makes Windows ask for permission."""
+        return self.mode == "all" and not running_as_admin()
+
     def install_args(self, relaunch: bool) -> list[str]:
+        """Install over this copy, in its own folder and its own mode. Without /DIR and the right mode, Setup
+        would install a second copy (for example in Program Files), and the shortcuts would keep opening this one."""
         assert self.installer is not None
         args = [str(self.installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
-                "/ALLUSERS" if installed_for_all_users(bundle.INSTALL) else "/CURRENTUSER",
+                "/ALLUSERS" if self.mode == "all" else "/CURRENTUSER", f"/DIR={self.app_dir}",
                 "/update=1", f"/LOG={self.folder / 'install.log'}"]
         if relaunch:
             args.append("/relaunch=1")
         return args
 
     def apply(self, relaunch: bool) -> bool:
-        """Start the installer, which waits for this app to end. The caller then closes the app."""
+        """Start the installer, which waits for this app to end. The caller then closes the app.
+
+        As the app closes (relaunch False), an update that needs administrator permission is not started:
+        Windows would ask for it every time the app closes. The user installs it with Restart now."""
+        if not relaunch and self.needs_admin():
+            log.info("update %s needs administrator permission: left for Restart now", self.latest)
+            return False
         with self.lock:
             if self.state != "ready" or self.applied or not self.installer or not self.installer.is_file():
                 return False
@@ -255,7 +324,7 @@ class Updater:
         with self.lock:
             return {"enabled": self.enabled, "state": self.state, "current": self.current, "latest": self.latest,
                     "error": self.error, "done": self.done, "total": self.total, "checked": self.checked,
-                    "next_check": self.next_check}
+                    "next_check": self.next_check, "needs_admin": self.needs_admin()}
 
 
 def _sha256(path: Path) -> str:

@@ -143,6 +143,11 @@ jobs:
           if (Test-Path $lnk) { throw "uninstall left the shortcut behind" }
           "installed, checked and uninstalled"
 
+      - name: Update a one-user install in a chosen folder, in place
+        run: |
+          python packaging/update_check.py installer\Enkefalos-IQ-Setup.exe "C:\EIQ Test\Enkefalos IQ"
+          if ($LASTEXITCODE -ne 0) { throw "the update did not install over the chosen folder" }
+
       - name: Keep the installer
         uses: actions/upload-artifact@v4
         with:

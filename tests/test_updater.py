@@ -142,14 +142,16 @@ class Check(Base):
 class Install(Base):
     def test_args_and_once_only(self):
         self.u.check()
-        with mock.patch.object(updater.subprocess, "Popen") as popen, \
-             mock.patch.object(updater, "installed_for_all_users", return_value=False):
+        self.u.mode, self.u.app_dir = "user", Path("D:/Apps/Enkefalos IQ")
+        with mock.patch.object(updater.subprocess, "Popen") as popen:
             self.assertTrue(self.u.apply(relaunch=True))
             self.assertFalse(self.u.apply(relaunch=False))  # already started
         args = popen.call_args[0][0]
         self.assertEqual(args[0], str(self.u.installer))
         for a in ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/update=1", "/relaunch=1"):
             self.assertIn(a, args)
+        self.assertNotIn("/ALLUSERS", args)
+        self.assertIn(f"/DIR={Path('D:/Apps/Enkefalos IQ')}", args, "installs over this copy, not a second one")
         self.assertEqual(self.u.snapshot()["state"], "installing")
 
     def test_nothing_ready(self):
@@ -157,10 +159,34 @@ class Install(Base):
             self.assertFalse(self.u.apply(relaunch=False))
         popen.assert_not_called()
 
-    def test_all_users_install(self):
-        with mock.patch.dict(os.environ, {"LOCALAPPDATA": "/home/x/AppData/Local"}):
-            self.assertFalse(updater.installed_for_all_users(Path("/home/x/AppData/Local/Programs/Enkefalos IQ")))
-            self.assertTrue(updater.installed_for_all_users(Path("/opt/Program Files/Enkefalos IQ")))
+    def test_all_users_waits_for_restart_now(self):
+        """An install for all users needs permission: not on every close, only when the user asks."""
+        self.u.check()
+        self.u.mode = "all"
+        with mock.patch.object(updater, "running_as_admin", return_value=False), \
+             mock.patch.object(updater.subprocess, "Popen") as popen:
+            self.assertTrue(self.u.snapshot()["needs_admin"])
+            self.assertFalse(self.u.apply(relaunch=False))
+            popen.assert_not_called()
+            self.assertTrue(self.u.apply(relaunch=True))
+        self.assertIn("/ALLUSERS", popen.call_args[0][0])
+
+
+class Mode(unittest.TestCase):
+    def test_the_installers_record_decides(self):
+        with tempfile.TemporaryDirectory() as d:
+            here = Path(d) / "Enkefalos IQ"
+            here.mkdir()
+            # a one-user install in a folder the user chose: not "all users", whatever the path looks like
+            self.assertEqual(updater.install_mode(here, {"user": str(here) + os.sep}), "user")
+            self.assertEqual(updater.install_mode(here, {"all": str(here), "user": "/elsewhere"}), "all")
+            # both records (the old bug made a second copy): this copy's own record wins
+            self.assertEqual(updater.install_mode(here, {"all": "/opt/Program Files/Enkefalos IQ", "user": str(here)}), "user")
+
+    def test_no_record_uses_write_access(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(updater.install_mode(Path(d), {}), "user")
+            self.assertEqual(updater.install_mode(Path(d) / "missing", {}), "all")
 
 
 if __name__ == "__main__":

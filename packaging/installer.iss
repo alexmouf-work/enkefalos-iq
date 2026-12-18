@@ -6,7 +6,7 @@
 ; with the logo standing on its shadow, Inter in the picture. It follows Windows' light or dark setting.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.5"
+  #define AppVersion "0.1.6"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist\Enkefalos IQ"
@@ -87,7 +87,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Open Enkefalos IQ"; Flags: nowait postinstall skipifsilent
 ; an update from inside the app: open the new version when it asked for that (Restart now)
-Filename: "{app}\{#AppExe}"; Flags: nowait; Check: Relaunch
+; runasoriginaluser: after an install for all users, the app must not run with administrator rights
+Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: Relaunch
 
 [Code]
 // The app starts this installer with /update=1 and then closes. While it runs, it holds the mutex

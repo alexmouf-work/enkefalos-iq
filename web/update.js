@@ -58,7 +58,9 @@
       if (pct !== null) meter.firstChild.style.width = `${pct}%`;
       go.hidden = true;
     } else {
-      t.textContent = `Version ${u.latest} is ready. It installs when you close the app.`;
+      t.textContent = u.needs_admin
+        ? `Version ${u.latest} is ready. The app is installed for all users, so Windows asks for permission to install it.`
+        : `Version ${u.latest} is ready. It installs when you close the app.`;
       meter.hidden = true;
       go.hidden = false;
     }
