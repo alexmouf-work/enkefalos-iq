@@ -809,7 +809,14 @@ function aiNode(m) {
   const think = el('details', 'think');
   const sum = el('summary');
   sum.append(icon('right'), el('span', null, streaming && !m.content ? 'Thinking' : 'Thought'));
-  const tmd = el('div', 'md');
+  // while it streams the thought has its own small scroll box; finished, it has its full height, so a
+  // drag-selection moves only the chat (two scroll boxes at once made the selection jump)
+  const tmd = el('div', `md${streaming ? ' live' : ''}`);
+  tmd.tabIndex = -1;
+  tmd.addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); selectAll(tmd); }
+  });
+  tmd.addEventListener('mousedown', () => tmd.focus({ preventScroll: true }));
   think.append(sum, tmd);
   think.hidden = !m.reasoning;
   if (m.reasoning) tmd.innerHTML = renderMarkdown(m.reasoning);
@@ -825,6 +832,12 @@ function aiNode(m) {
   pz.append(icon('pause'), el('span', null, 'Pause'));
   pz.title = 'Pause the thinking, to edit it';
   pz.hidden = !(streaming && !m.content);
+  // in the header, so it is in view for a long thought and works with the thought closed
+  const cpt = btn('', 'act think-copy', (e) => { e.preventDefault(); e.stopPropagation(); copyText(n._buf.reasoning, cpt); });
+  cpt.append(icon('copy'), icon('check', 'ic ok'), el('span', null, 'Copy'));
+  cpt.title = 'Copy the whole thought';
+  cpt.hidden = !m.reasoning || streaming;
+  sum.append(cpt);
   const ed = btn('', 'act think-edit', () => editThought(m, n));
   ed.append(icon('pencil'), el('span', null, 'Edit thought'));
   ed.title = 'Change the thought, then let the model continue from it';
@@ -850,7 +863,7 @@ function aiNode(m) {
   n.append(acts);
   // a reply that only called tools takes no room
   if (!streaming && !m.content && !m.reasoning && !(m.meta && ['stopped', 'paused'].includes(m.meta.state))) n.hidden = true;
-  n._parts = { think, tmd, md, prep, sum, pz, ed };
+  n._parts = { think, tmd, md, prep, sum, pz, ed, cpt };
   n._buf = { content: m.content || '', reasoning: m.reasoning || '' };
   return n;
 }
@@ -1088,6 +1101,7 @@ function scheduleRender(node) {
     for (const n of renderQueue) {
       const p = n._parts;
       if (!p) continue;
+      if (n._buf.reasoning && selectingIn(p.tmd)) { later.add(n); continue; }
       if (n._buf.reasoning) {
         p.think.hidden = false;
         p.tmd.innerHTML = renderMarkdown(n._buf.reasoning);
@@ -1101,8 +1115,24 @@ function scheduleRender(node) {
       }
     }
     renderQueue.clear();
+    // a node skipped for a selection waits until the selection ends
+    if (later.size) setTimeout(() => { for (const n of later) scheduleRender(n); later.clear(); }, 300);
     scrollDown();
   });
+}
+const later = new Set();
+
+function selectingIn(node) {
+  const s = window.getSelection();
+  return !!(s && !s.isCollapsed && s.anchorNode && node.contains(s.anchorNode));
+}
+
+function selectAll(node) {
+  const r = document.createRange();
+  r.selectNodeContents(node);
+  const s = window.getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
 }
 
 function onEvent(ev) {

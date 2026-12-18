@@ -74,6 +74,7 @@ On macOS and Linux, the steps are the same. Use the llama.cpp release for your s
 - Choose a model from the list at the bottom of the sidebar, or from the composer. The list shows the GGUF files in your models folder and in the Quantize output folder.
 - The reply streams into the chat, word by word. Code comes in blocks with colours and a copy button.
 - **Thinking:** models that can think show their thinking in a block that you can open. The **Thinking** chip in the composer turns thinking on or off.
+- **Copy and select the thinking:** **Copy** in the thought's header copies the whole thought, also when the thought is closed. Click in the thought and press Ctrl+A to select only the thought.
 - **Pause and edit the thinking:** while the model thinks, click **Pause** under the thought. The thought opens in an editor. Change it, then click **Continue thinking**: the model goes on from the end of your text, and writes its answer after it. **Edit thought** under the latest reply does the same for a finished reply. llama-server writes your text into the model's own thinking format (`continue_final_message`).
 - **Stop:** the square button stops the reply. The text so far stays.
 - **Edit and retry:** edit one of your messages, or retry the last reply.

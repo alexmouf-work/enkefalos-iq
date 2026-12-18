@@ -132,13 +132,16 @@
 .think summary .ic { width: 15px; height: 15px; transition: transform 0.15s; }
 .think[open] summary .ic { transform: rotate(90deg); }
 .think summary:hover { color: var(--t1); }
+.think summary .think-copy { height: 24px; margin-left: 4px; font-size: 12px; }
+.think summary .think-copy .ic { width: 14px; height: 14px; transform: none; }
 .think-bar { display: flex; gap: 4px; margin: 2px 0 0 10px; }
 .think-bar:empty, .think-bar:not(:has(.act:not([hidden]))) { display: none; }
 .think-editor { display: flex; flex-direction: column; gap: 8px; border-left: 2px solid var(--syn); padding-left: 14px; }
 .think-editor textarea { font-size: 14px; line-height: 1.55; min-height: 96px; resize: vertical; }
 .think-editor .row { display: flex; align-items: center; gap: 8px; }
 .think-editor .row .zq { flex: 1; }
-.think .md { color: var(--t2); font-size: 14px; margin-top: 8px; max-height: 420px; overflow-y: auto; }
+.think .md { color: var(--t2); font-size: 14px; margin-top: 8px; outline: none; }
+.think .md.live { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; }
 
 /* tool calls */
 .tool { border: 1px solid var(--n600); border-radius: var(--r-control); background: var(--n800); overflow: hidden; }
