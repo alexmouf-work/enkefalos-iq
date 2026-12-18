@@ -16,7 +16,8 @@ from .. import workspace as ws
 from . import hub
 from . import mcp as mcpmod
 from . import models
-from .chat import Turn
+from . import agent
+from .chat import BASE_PROMPT, Turn
 from .runtime import Runtime, RuntimeError_
 
 log = logging.getLogger("quantizer.infer")
@@ -40,15 +41,28 @@ class InferApp:
     def settings(self) -> dict:
         return system.load_settings()
 
+    def prompt_view(self, chat_id: str | None = None, draft: dict | None = None) -> dict:
+        """What the model receives: the full system prompt and the names of the tools, for a chat or a new one.
+        `draft` holds settings not saved yet (the Settings window), so the view shows what Save would give."""
+        settings = {**self.settings(), **system._clean(draft or {})}
+        chat = (self.store.chat(chat_id) if chat_id else None) or {"id": "", "project_id": None}
+        toolbox = agent.Toolbox(self, chat, settings)
+        msgs, _ = Turn(self, chat["id"]).context(chat, settings, toolbox)
+        names = [d.get("function", {}).get("name") or d.get("name") for d in toolbox.definitions()]
+        return {"default": BASE_PROMPT, "system": msgs[0]["content"], "tools": [n for n in names if n]}
+
     # ---- turns ------------------------------------------------------------------------------------
 
-    def start_turn(self, chat_id: str, kind: str = "reply") -> Turn:
+    def start_turn(self, chat_id: str, kind: str = "reply", resume: dict | None = None) -> Turn:
         with self.lock:
             if chat_id in self.turns:
                 raise Busy
             t = Turn(self, chat_id, kind)
             rows = self.store.messages(chat_id)
             t.floor = (rows[-1]["id"] + 1) if rows else 0
+            if resume:
+                t.resume = resume
+                t.floor = resume["id"]          # the continued reply is part of this turn
             self.turns[chat_id] = t
         threading.Thread(target=self._mcp_then, args=(t,), daemon=True).start()
         return t
@@ -93,6 +107,7 @@ class InferApp:
         b = tools.find_bin(s)
         return {
             "settings": system.public_settings(s),
+            "default_prompt": BASE_PROMPT,
             "runtime": self.runtime.snapshot(),
             "models": models.scan(folders, [s.get("model") or ""]),
             "server_found": bool(b and (b / f"llama-server{tools.EXE}").is_file()),
@@ -207,6 +222,9 @@ def handle_post(app: InferApp, h, path: str, body: dict):
 
 
 def _post(app: InferApp, h, s, path: str, body: dict):
+    # ---- the system prompt as the model receives it
+    if path == "/api/infer/prompt":
+        return h._json(app.prompt_view(body.get("chat") or None, body.get("settings") or {}))
     # ---- models from Hugging Face
     if path.startswith("/api/infer/hub/"):
         token = app.settings().get("hf_token") or None
@@ -281,8 +299,22 @@ def _post(app: InferApp, h, s, path: str, body: dict):
         if action == "stop":
             t = app.turns.get(cid)
             if t:
-                t.cancel()
+                t.pause() if body.get("pause") else t.cancel()
             return h._json({"ok": True})
+        if action == "think":
+            # continue a reply from its thought, edited by the user: the latest reply of the chat only
+            mid = _int(body.get("message_id"))
+            msg = s.message(mid) if mid else None
+            rows = s.messages(cid)
+            if not msg or msg["chat_id"] != cid or msg["role"] != "assistant" or not rows or rows[-1]["id"] != mid:
+                return h._error("Only the thought of the latest reply can be edited.")
+            text = str(body.get("reasoning") or "")
+            if not text.strip():
+                return h._error("Write the thought to continue from.")
+            if cid in app.turns:
+                raise Busy
+            t = app.start_turn(cid, resume={"id": mid, "reasoning": text})
+            return h._json({"ok": True, "floor": t.floor})
         if action == "approve":
             t = app.turns.get(cid)
             ok = bool(t and t.decide(str(body.get("call_id")), str(body.get("decision")), str(body.get("note") or "")))

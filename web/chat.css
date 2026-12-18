@@ -132,6 +132,12 @@
 .think summary .ic { width: 15px; height: 15px; transition: transform 0.15s; }
 .think[open] summary .ic { transform: rotate(90deg); }
 .think summary:hover { color: var(--t1); }
+.think-bar { display: flex; gap: 4px; margin: 2px 0 0 10px; }
+.think-bar:empty, .think-bar:not(:has(.act:not([hidden]))) { display: none; }
+.think-editor { display: flex; flex-direction: column; gap: 8px; border-left: 2px solid var(--syn); padding-left: 14px; }
+.think-editor textarea { font-size: 14px; line-height: 1.55; min-height: 96px; resize: vertical; }
+.think-editor .row { display: flex; align-items: center; gap: 8px; }
+.think-editor .row .zq { flex: 1; }
 .think .md { color: var(--t2); font-size: 14px; margin-top: 8px; max-height: 420px; overflow-y: auto; }
 
 /* tool calls */
@@ -245,6 +251,8 @@
 .tabs { margin-bottom: 4px; }
 select.zin { appearance: auto; height: 44px; padding: 0 10px; width: 100%; }
 textarea.zin { padding: 10px 12px; height: auto; resize: vertical; line-height: 1.5; font: inherit; }
+.prompt-view { margin: 6px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: var(--code); font-size: 12.5px; line-height: 1.5; color: var(--t2); background: var(--n900); border: 1px solid var(--n600); border-radius: var(--r-inner); }
+.field-row .grow { flex: 1; }
 .code-in { font-family: var(--code) !important; font-size: 13px !important; }
 .sw-list { display: flex; flex-direction: column; margin-top: 8px; }
 .sw-row { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-top: 1px solid var(--n600); }

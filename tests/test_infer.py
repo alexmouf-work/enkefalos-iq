@@ -188,6 +188,61 @@ class InferTest(unittest.TestCase):
         self.assertTrue(msg["content"].startswith("word0"))
         self.assertLess(len(msg["content"].split()), 4000)
 
+    def test_pause_edit_the_thought_and_continue(self):
+        cid = self.chat()
+        paused = []
+
+        def pause(e):
+            if e["t"] == "delta" and e.get("reasoning") and not paused:
+                paused.append(1)
+                self.post(f"/api/chats/{cid}/stop", {"pause": True})
+        self.send(cid, "ponder this", pause)
+        msg = [m for m in self.get(f"/api/chats/{cid}")["messages"] if m["role"] == "assistant"][-1]
+        self.assertEqual(msg["meta"]["state"], "paused")
+        self.assertTrue(msg["reasoning"].startswith("idea0"))
+        self.assertEqual(msg["content"], "")
+
+        self.post(f"/api/chats/{cid}/think", {"message_id": msg["id"], "reasoning": "My own idea instead."})
+        evs = self.events(cid)
+        final = [e for e in evs if e["t"] == "final"][-1]["message"]
+        self.assertEqual(final["id"], msg["id"], "the same reply goes on")
+        self.assertEqual(final["reasoning"], "My own idea instead. then more.")
+        self.assertEqual(final["content"], "From the thought: My own idea instead.")
+        self.assertTrue(final["meta"]["edited"])
+        replies = [m for m in self.get(f"/api/chats/{cid}")["messages"] if m["role"] == "assistant"]
+        self.assertEqual(len(replies), 1)
+
+    def test_only_the_latest_thought_can_be_edited(self):
+        cid = self.chat()
+        self.send(cid, "think hard")
+        first = [m for m in self.get(f"/api/chats/{cid}")["messages"] if m["role"] == "assistant"][-1]
+        self.send(cid, "hello again")
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.post(f"/api/chats/{cid}/think", {"message_id": first["id"], "reasoning": "x"})
+        self.assertEqual(e.exception.code, 400)
+
+    def test_system_prompt_and_tools_switch(self):
+        try:
+            self.post("/api/settings", {"system_prompt": "You are Ada. Answer in one line.", "tools_on": "0"})
+            view = self.post("/api/infer/prompt", {})
+            self.assertTrue(view["system"].startswith("You are Ada."))
+            self.assertEqual(view["tools"], [])
+            self.assertNotIn("## Workspaces", view["system"])
+            cid = self.chat()
+            evs = self.send(cid, "show prompt")
+            text = [e for e in evs if e["t"] == "final"][-1]["message"]["content"]
+            self.assertIn("SYSTEM[You are Ada. Answer in one line.", text)
+            self.assertIn("TOOLS[0]", text)
+            # the Settings window shows what Save would give, before it is saved
+            draft = self.post("/api/infer/prompt", {"settings": {"system_prompt": "", "tools_on": "1"}})
+            self.assertTrue(draft["system"].startswith(draft["default"]))
+            self.assertIn("write_file", draft["tools"])
+        finally:
+            self.post("/api/settings", {"system_prompt": "", "tools_on": "1"})
+        view = self.post("/api/infer/prompt", {})
+        self.assertTrue(view["system"].startswith(view["default"]))
+        self.assertIn("## Workspaces", view["system"])
+
     def test_compaction_when_the_context_fills(self):
         cid = self.chat()
         for i in range(4):

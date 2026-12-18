@@ -1,7 +1,8 @@
 """A stand-in for llama-server: the same endpoints, with scripted replies, so tests are exact and fast.
 
-What it says depends on the last user message: "code", "think", "workspace", "outside", "plan", "remember",
-"long". Anything else is echoed.
+What it says depends on the last user message: "code", "think", "ponder" (a long thought), "workspace", "outside",
+"plan", "remember", "long", "show prompt" (the system prompt and the tools it got). Anything else is echoed.
+With continue_final_message "reasoning_content" it goes on from the given thought, as llama-server does.
 """
 
 import json
@@ -70,6 +71,8 @@ def plan(messages):
         return "", "", [("update_plan", {"steps": [{"text": "Read", "status": "done"}, {"text": "Write", "status": "doing"}]})]
     if "remember" in low and step == 0:
         return "", "", [("remember", {"text": "The user likes tests."})]
+    if "ponder" in low:
+        return " ".join(f"idea{i}" for i in range(4000)), "Pondered.", []
     if "think" in low:
         return "Let me think about this carefully. One, two, three.", "The answer is 42.", []
     if "code" in low:
@@ -125,7 +128,13 @@ class H(BaseHTTPRequestHandler):
             else:
                 text = "ok"
             return self._json(200, {"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
-        reasoning, content, calls = plan(msgs)
+        reasoning, content, calls = plan([m for m in msgs if m["role"] != "assistant" or m is not msgs[-1]]
+                                         if body.get("continue_final_message") else msgs)
+        if "show prompt" in json.dumps(msgs[-1:]).lower():
+            content = f"SYSTEM[{system}] TOOLS[{len(body.get('tools') or [])}]"
+        if body.get("continue_final_message") == "reasoning_content":
+            given = msgs[-1].get("reasoning_content") or ""
+            reasoning, content, calls = " then more.", f"From the thought: {given.strip()[-30:]}", []
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")

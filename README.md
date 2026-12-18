@@ -73,7 +73,8 @@ On macOS and Linux, the steps are the same. Use the llama.cpp release for your s
 
 - Choose a model from the list at the bottom of the sidebar, or from the composer. The list shows the GGUF files in your models folder and in the Quantize output folder.
 - The reply streams into the chat, word by word. Code comes in blocks with colours and a copy button.
-- **Thinking:** models that can think show their thinking in a block that you can open.
+- **Thinking:** models that can think show their thinking in a block that you can open. The **Thinking** chip in the composer turns thinking on or off.
+- **Pause and edit the thinking:** while the model thinks, click **Pause** under the thought. The thought opens in an editor. Change it, then click **Continue thinking**: the model goes on from the end of your text, and writes its answer after it. **Edit thought** under the latest reply does the same for a finished reply. llama-server writes your text into the model's own thinking format (`continue_final_message`).
 - **Stop:** the square button stops the reply. The text so far stays.
 - **Edit and retry:** edit one of your messages, or retry the last reply.
 - **Attach files:** use the plus button, paste, or drag text files into the chat.
@@ -156,6 +157,14 @@ Settings, Model:
 | Too large for this computer | It does not fit in the card and the memory together. |
 
 The file goes to the models folder, in a folder with the repository's name. The model list shows it, and **Load it** loads it. A stopped download carries on where it stopped. Without a models folder, the app makes one next to its settings (`~/.enkefalos-iq/models`).
+
+### System prompt
+
+Settings, Prompt:
+
+- **System prompt:** the start of the model's instructions in every chat. **Use the default** puts back the app's own text.
+- **Send tools to the model:** off, the model gets no tool definitions and no tool instructions. Use it to test a model by itself, for example how often it refuses.
+- **What the model receives:** **Show** gives the full system prompt and the names of the tools. The prompt includes the parts the app adds: the date, your preferences, the project, memory, earlier chats and workspaces.
 
 ## Quantize
 

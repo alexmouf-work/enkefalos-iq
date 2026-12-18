@@ -40,6 +40,11 @@ context, so the work can continue without it. Keep everything needed to continue
 - what was finished, what is in progress, and the next step.
 Write plain text with short headings. Leave out greetings and filler."""
 
+def base_prompt(settings: dict) -> str:
+    """The user's system prompt (Settings, Prompt), or the app's default when none is set."""
+    return (settings.get("system_prompt") or "").strip() or BASE_PROMPT
+
+
 TITLE_PROMPT = "Write a title of 2 to 6 words for this chat. Reply with the title only, with no quotes."
 
 GENERATION = threading.Semaphore(1)  # one model, one reply at a time
@@ -60,6 +65,8 @@ class Turn:
         self.cond = threading.Condition()
         self.done = False
         self.cancelled = threading.Event()
+        self.pausing = False                   # Pause: stop, and keep the thought for editing
+        self.resume: dict | None = None        # {"id": message id, "reasoning": text}: continue that thought
         self.approvals: dict[str, dict] = {}
         self.status = "Starting"
         self.started = time.time()
@@ -85,6 +92,12 @@ class Turn:
 
     def start(self) -> None:
         self.thread.start()
+
+    def pause(self) -> None:
+        """Stop while the model thinks. A reply with no answer yet is kept as "paused", so its thought can be
+        edited and continued (Turn.resume)."""
+        self.pausing = True
+        self.cancel()
 
     def cancel(self) -> None:
         self.cancelled.set()
@@ -143,10 +156,13 @@ class Turn:
 
     # ---- context ----------------------------------------------------------------------------------
 
-    def context(self, chat: dict, settings: dict, toolbox: agent.Toolbox) -> tuple[list[dict], dict | None]:
+    def context(self, chat: dict, settings: dict, toolbox: agent.Toolbox,
+                skip: int | None = None) -> tuple[list[dict], dict | None]:
         store = self.app.store
         summary, rows = split_at_summary(store.messages(chat["id"]))
-        system = [BASE_PROMPT, f"Today is {datetime.now().strftime('%A %d %B %Y')}. {agent.environment_note()}"]
+        rows = [r for r in rows if r["id"] != skip]
+        tools = agent.tools_on(settings)
+        system = [base_prompt(settings), f"Today is {datetime.now().strftime('%A %d %B %Y')}. {agent.environment_note()}"]
         prefs = (settings.get("preferences") or "").strip()
         if prefs:
             system.append("## The user's preferences\n" + prefs)
@@ -156,15 +172,19 @@ class Turn:
                 system.append(f"## Project: {p['name']}\n" + (p["instructions"].strip() or "No instructions."))
         if settings.get("memory_on", "1") == "1":
             mem = store.memories(chat.get("project_id"))
-            lines = "\n".join(f"[{m['id']}] {m['text']}" for m in mem) or "Nothing yet."
-            system.append("## Memory\nFacts you saved in earlier chats. Use them when they help. Save new lasting facts "
-                          "with remember; fix wrong ones with update_memory or forget.\n" + lines)
-        if settings.get("chats_on", "1") == "1":
+            if tools:
+                lines = "\n".join(f"[{m['id']}] {m['text']}" for m in mem) or "Nothing yet."
+                system.append("## Memory\nFacts you saved in earlier chats. Use them when they help. Save new lasting "
+                              "facts with remember; fix wrong ones with update_memory or forget.\n" + lines)
+            elif mem:
+                system.append("## Memory\nFacts from earlier chats. Use them when they help.\n"
+                              + "\n".join(f"- {m['text']}" for m in mem))
+        if tools and settings.get("chats_on", "1") == "1":
             recent = [c for c in store.chats(limit=6) if c["id"] != chat["id"] and c["title"]][:5]
             if recent:
                 system.append("## Earlier chats\nRecent: " + "; ".join(f"\"{c['title']}\"" for c in recent)
                               + ". Use search_chats and read_chat when earlier work matters.")
-        if toolbox.workspaces:
+        if tools and toolbox.workspaces:
             parts = []
             for w in toolbox.workspaces:
                 d = ws.describe(w)
@@ -177,7 +197,7 @@ class Turn:
                     top = []
                 parts.append(head + ("\n  " + "\n  ".join(top) if top else ""))
             system.append("## Workspaces\n" + "\n".join(parts) + "\n\n" + AGENT_PROMPT)
-        else:
+        elif tools:
             system.append("## Workspaces\nNone yet. The user can add a cloned repository or a folder. You can still "
                           "work with absolute paths; those calls ask the user first.\n\n" + AGENT_PROMPT)
         if summary:
@@ -210,11 +230,17 @@ class Turn:
             msgs.append({"role": "tool", "tool_call_id": cid, "content": "Stopped before it ran."})
         open_calls.clear()
 
-    def body(self, msgs: list[dict], tools: list[dict], settings: dict) -> dict:
+    def body(self, msgs: list[dict], tools: list[dict], settings: dict, resume: dict | None = None) -> dict:
         b: dict = {"messages": msgs}
         if tools and self.app.runtime.caps.get("supports_tools", True):
             b["tools"] = tools
         kw = {"enable_thinking": settings.get("thinking", "1") == "1"}
+        if resume:
+            # llama-server writes the thought into the model's own thinking format and goes on from its end
+            b["messages"] = msgs + [{"role": "assistant", "content": "", "reasoning_content": resume["reasoning"]}]
+            b["continue_final_message"] = "reasoning_content"
+            b["add_generation_prompt"] = False
+            kw["enable_thinking"] = True
         b["chat_template_kwargs"] = kw
         for key, cast in (("temperature", float), ("top_p", float)):
             v = settings.get(key)
@@ -237,14 +263,16 @@ class Turn:
             chat = store.chat(self.chat_id)
             toolbox = agent.Toolbox(self.app, chat, settings)
             tools = toolbox.definitions()
-            msgs, _ = self.context(chat, settings, toolbox)
-            body = self.body(msgs, tools, settings)
+            resume, self.resume = self.resume, None
+            skip = resume["id"] if resume else None
+            msgs, _ = self.context(chat, settings, toolbox, skip)
+            body = self.body(msgs, tools, settings, resume)
             self.set_status("Reading")
             used = rt.count(body)
             if used + reply_reserve(rt.n_ctx) > rt.n_ctx and settings.get("auto_compact", "1") == "1":
                 self.compact(manual=False, used=used)
-                msgs, _ = self.context(chat, settings, toolbox)
-                body = self.body(msgs, tools, settings)
+                msgs, _ = self.context(chat, settings, toolbox, skip)
+                body = self.body(msgs, tools, settings, resume)
                 used = rt.count(body)
                 if used + 256 > rt.n_ctx:
                     raise RuntimeError_(f"The latest message is too long for this model's context "
@@ -252,7 +280,7 @@ class Turn:
                                         f"longer context in Settings.")
             self.emit({"t": "context", "used": used, "limit": rt.n_ctx})
             body["max_tokens"] = max(64, rt.n_ctx - used - 16)
-            message = self._stream(body, used)
+            message = self._stream(body, used, resume)
             calls = message["tool_calls"]
             if not calls:
                 break
@@ -264,12 +292,17 @@ class Turn:
         if not chat["title"]:
             self._title()
 
-    def _stream(self, body: dict, used: int) -> dict:
+    def _stream(self, body: dict, used: int, resume: dict | None = None) -> dict:
         store, rt = self.app.store, self.app.runtime
-        msg = store.add_message(self.chat_id, "assistant", "", meta={"state": "streaming"})
+        if resume:
+            store.update_message(resume["id"], content="", reasoning=resume["reasoning"], tool_calls=[],
+                                 meta={"state": "streaming", "edited": True})
+            msg = store.message(resume["id"])
+        else:
+            msg = store.add_message(self.chat_id, "assistant", "", meta={"state": "streaming"})
         self.emit({"t": "assistant", "message": msg})
-        self.set_status("Writing")
-        content, reasoning = [], []
+        self.set_status("Thinking" if resume else "Writing")
+        content, reasoning = [], ([resume["reasoning"]] if resume else [])
         calls: dict[int, dict] = {}
         usage, timings, finish = {}, {}, None
         last_save = time.monotonic()
@@ -331,8 +364,13 @@ class Turn:
             tokens = (usage or {}).get("completion_tokens") or timings.get("predicted_n") or pieces
             gen_time = time.monotonic() - t0 - (first or 0)
             tps = timings.get("predicted_per_second") or (pieces / gen_time if pieces > 1 and gen_time > 0 else None)
-            meta = {"state": "stopped" if stopped else "done", "finish": finish, "first_token": first,
+            state = "done"
+            if stopped:
+                state = "paused" if self.pausing and not "".join(content).strip() else "stopped"
+            meta = {"state": state, "finish": finish, "first_token": first,
                     "tokens": tokens, "tps": tps, "context": used + (tokens or 0), "limit": rt.n_ctx}
+            if resume:
+                meta["edited"] = True
             if stopped:
                 tool_calls = []
             store.update_message(msg["id"], content="".join(content), reasoning="".join(reasoning),

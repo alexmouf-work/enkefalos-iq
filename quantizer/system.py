@@ -104,10 +104,10 @@ SETTING_KEYS = (
     # Infer: model and server
     "model", "models_dir", "ctx_size", "server_args", "temperature", "top_p", "thinking", "max_steps", "auto_compact",
     # Infer: what the model may use
-    "memory_on", "chats_on", "web_on", "mcp_on", "mcp_ask", "mcp_servers", "preferences",
+    "memory_on", "chats_on", "web_on", "mcp_on", "mcp_ask", "mcp_servers", "preferences", "system_prompt", "tools_on",
     "search_provider", "brave_key", "searxng_url",
 )
-LONG_KEYS = {"mcp_servers": 20000, "preferences": 8000}
+LONG_KEYS = {"mcp_servers": 20000, "preferences": 8000, "system_prompt": 20000}
 SECRET_KEYS = ("brave_key", "hf_token")
 
 

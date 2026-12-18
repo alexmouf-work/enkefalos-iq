@@ -50,6 +50,7 @@
     <div class="zseg tabs" id="setTabs" role="tablist">
       <button class="zsegb on" type="button" data-tab="model">Model</button>
       <button class="zsegb" type="button" data-tab="tools">Tools</button>
+      <button class="zsegb" type="button" data-tab="prompt">Prompt</button>
       <button class="zsegb" type="button" data-tab="you">You</button>
       <button class="zsegb" type="button" data-tab="app">App</button>
     </div>
@@ -90,6 +91,17 @@
           <span id="sMcpStatus" class="mcp-status"></span></label>
         <label class="set"><span class="set-l">Steps per reply</span>
           <input class="zin num" id="sSteps" type="number" min="1" max="500" placeholder="60"></label>
+      </section>
+      <section class="set-tab" data-tab="prompt" hidden>
+        <label class="set"><span class="set-l">System prompt</span>
+          <textarea class="zin" id="sSystem" rows="5" spellcheck="true"></textarea>
+          <span class="field-row"><span class="zq small grow">The start of the model's instructions in every chat. Leave it empty to use the app's default.</span><button class="zb" type="button" id="sSystemReset">Use the default</button></span></label>
+        <div class="zcard sw-list">
+          <div class="sw-row"><span><b>Send tools to the model</b><span class="zq">Off: no tool definitions and no tool instructions. Good for testing a model alone.</span></span><button class="zsw" type="button" data-set="tools_on"><i></i></button></div>
+        </div>
+        <div class="set"><span class="set-l">What the model receives</span>
+          <span class="field-row"><span class="zq small grow" id="sPromptNote">The full system prompt, with the parts the app adds: date, preferences, project, memory, earlier chats and workspaces.</span><button class="zb" type="button" id="sPromptShow">Show</button></span>
+          <pre class="prompt-view" id="sPromptView" hidden></pre></div>
       </section>
       <section class="set-tab" data-tab="you" hidden>
         <label class="set"><span class="set-l">Your preferences</span>

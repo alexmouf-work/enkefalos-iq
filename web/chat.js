@@ -741,6 +741,11 @@ function markTurnEnds() {
     node.classList.remove('last');
     if (end) lastEnd = node;
   });
+  const latest = rows[rows.length - 1];
+  for (const m of rows) {
+    const p = m.role === 'assistant' && S.nodes.get(m.id) && S.nodes.get(m.id)._parts;
+    if (p) p.ed.hidden = !(m === latest && m.reasoning && !S.live && m.meta && m.meta.state !== 'streaming');
+  }
   if (lastEnd && !S.live) {
     lastEnd.classList.add('last');
     lastEnd.querySelector('.retry')?.removeAttribute('hidden');
@@ -814,8 +819,20 @@ function aiNode(m) {
   md.hidden = !m.content && !streaming;
   const prep = el('div', 'notice-l prep');
   prep.hidden = true;
-  n.append(think, md, prep);
+  // Pause while the model thinks; Edit thought on the latest reply (markTurnEnds shows it)
+  const tbar = el('div', 'think-bar');
+  const pz = btn('', 'act think-pause', pauseThinking);
+  pz.append(icon('pause'), el('span', null, 'Pause'));
+  pz.title = 'Pause the thinking, to edit it';
+  pz.hidden = !(streaming && !m.content);
+  const ed = btn('', 'act think-edit', () => editThought(m, n));
+  ed.append(icon('pencil'), el('span', null, 'Edit thought'));
+  ed.title = 'Change the thought, then let the model continue from it';
+  ed.hidden = true;
+  tbar.append(pz, ed);
+  n.append(think, tbar, md, prep);
   if (m.meta && m.meta.state === 'stopped') n.append(el('div', 'notice-l', 'Stopped'));
+  if (m.meta && m.meta.state === 'paused') n.append(el('div', 'notice-l', 'Paused. Edit the thought, then continue.'));
   const acts = el('div', 'msg-acts');
   const cp = el('button', 'act');
   cp.type = 'button'; cp.title = 'Copy'; cp.setAttribute('aria-label', 'Copy');
@@ -832,8 +849,8 @@ function aiNode(m) {
   acts.hidden = true;
   n.append(acts);
   // a reply that only called tools takes no room
-  if (!streaming && !m.content && !m.reasoning && !(m.meta && m.meta.state === 'stopped')) n.hidden = true;
-  n._parts = { think, tmd, md, prep, sum };
+  if (!streaming && !m.content && !m.reasoning && !(m.meta && ['stopped', 'paused'].includes(m.meta.state))) n.hidden = true;
+  n._parts = { think, tmd, md, prep, sum, pz, ed };
   n._buf = { content: m.content || '', reasoning: m.reasoning || '' };
   return n;
 }
@@ -1052,6 +1069,7 @@ async function finishLive() {
       S.rows = v.messages;
       renderThread();
       chatBar();
+      openPausedEditor();
       if (S.follow) scrollDown(true); else $('thread').scrollTop = keep;
     } catch (e) { /* the next action will show it */ }
   }
@@ -1076,6 +1094,7 @@ function scheduleRender(node) {
         if (!n._buf.content) { p.think.open = true; p.tmd.scrollTop = p.tmd.scrollHeight; }
       }
       if (n._buf.content) {
+        if (p.pz) p.pz.hidden = true;
         p.md.hidden = false;
         p.md.innerHTML = renderMarkdown(n._buf.content);
         if (p.think.open && !n._thinkClosed) { p.think.open = false; n._thinkClosed = true; p.sum.lastChild.textContent = 'Thought'; }
@@ -1092,8 +1111,9 @@ function onEvent(ev) {
     case 'runtime': S.state && (S.state.runtime = ev.runtime) && renderChip(); break;
     case 'context': updateCtx(ev.used, ev.limit); break;
     case 'assistant': {
-      S.rows.push(ev.message);
-      addNode(ev.message);
+      // a continued thought streams into its own reply again
+      if (S.nodes.has(ev.message.id)) replaceNode(ev.message);
+      else { S.rows.push(ev.message); addNode(ev.message); }
       scrollDown();
       break;
     }
@@ -1154,6 +1174,58 @@ function onEvent(ev) {
     case 'error': $('threadIn').append(el('div', 'err-l', ev.text)); scrollDown(); break;
     default: break;
   }
+}
+
+// ---- pause and edit the thinking ----------------------------------------------------------------
+
+async function pauseThinking() {
+  if (!S.live) return;
+  S.pauseWanted = true;
+  try { await api(`/api/chats/${S.chat.id}/stop`, { pause: true }); } catch (e) { S.pauseWanted = false; toast(e.message); }
+}
+
+// after a pause, open the editor on the paused reply by itself
+function openPausedEditor() {
+  if (!S.pauseWanted) return;
+  S.pauseWanted = false;
+  const m = S.rows[S.rows.length - 1];
+  if (m && m.role === 'assistant' && m.meta && m.meta.state === 'paused' && S.nodes.get(m.id)) editThought(m, S.nodes.get(m.id));
+}
+
+function editThought(m, node) {
+  if (S.live || node._editing) return;
+  node._editing = true;
+  const p = node._parts;
+  const box = el('div', 'think-editor');
+  const ta = el('textarea', 'zin');
+  ta.value = m.reasoning || '';
+  ta.rows = Math.min(14, Math.max(4, Math.ceil(ta.value.length / 90)));
+  const note = el('span', 'zq small', 'The model continues from the end of this text. The reply after it is written again.');
+  const row = el('div', 'row');
+  const close = () => { box.remove(); p.think.hidden = !m.reasoning; p.ed.hidden = false; node._editing = false; };
+  const go = btn('Continue thinking', 'zb zgo', async () => {
+    if (!ta.value.trim()) { toast('Write the thought to continue from.'); return; }
+    go.disabled = true;
+    try {
+      await api(`/api/chats/${S.chat.id}/think`, { message_id: m.id, reasoning: ta.value });
+    } catch (e) { toast(e.message); go.disabled = false; return; }
+    box.remove();
+    node._editing = false;
+    S.follow = true;
+    attachLive({ floor: m.id, n: 0 });
+  });
+  row.append(note, btn('Cancel', 'zb', close), go);
+  box.append(ta, row);
+  p.think.hidden = true;
+  p.ed.hidden = true;
+  p.think.after(box);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.scrollTop = ta.scrollHeight;
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go.click();
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+  });
 }
 
 async function retry() {
@@ -1728,7 +1800,7 @@ function memoryList(memories, projectId, refresh) {
 
 // ---- settings -----------------------------------------------------------------------------------
 
-const SW_DEFAULT = { web_on: '1', memory_on: '1', chats_on: '1', auto_compact: '1', mcp_on: '1', mcp_ask: '1' };
+const SW_DEFAULT = { web_on: '1', memory_on: '1', chats_on: '1', auto_compact: '1', mcp_on: '1', mcp_ask: '1', tools_on: '1' };
 const draft = {};
 
 function openSettings(tab = 'model') {
@@ -1744,6 +1816,9 @@ function openSettings(tab = 'model') {
   $('sMcp').value = s.mcp_servers || '';
   $('sSteps').value = s.max_steps || '';
   $('sPrefs').value = s.preferences || '';
+  $('sSystem').value = s.system_prompt || S.state.default_prompt || '';
+  $('sPromptView').hidden = true;
+  $('sPromptShow').textContent = 'Show';
   for (const b of document.querySelectorAll('[data-set]')) {
     const k = b.dataset.set;
     draft[k] = (s[k] ?? SW_DEFAULT[k]) === '1';
@@ -1776,6 +1851,30 @@ document.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click
   draft[b.dataset.set] = !draft[b.dataset.set];
   b.classList.toggle('on', draft[b.dataset.set]);
 }));
+// the default prompt is saved as empty, so a later app version can improve it
+function systemDraft() {
+  const v = $('sSystem').value.trim();
+  return v === ((S.state && S.state.default_prompt) || '').trim() ? '' : v;
+}
+$('sSystemReset').addEventListener('click', () => { $('sSystem').value = (S.state && S.state.default_prompt) || ''; });
+$('sPromptShow').addEventListener('click', async () => {
+  const view = $('sPromptView');
+  const b = $('sPromptShow');
+  b.disabled = true;
+  try {
+    const sw = {};
+    for (const k of Object.keys(SW_DEFAULT)) sw[k] = draft[k] ? '1' : '0';
+    const r = await api('/api/infer/prompt', {
+      chat: S.route.view === 'chat' ? S.route.id : null,
+      settings: { ...sw, system_prompt: systemDraft(), preferences: $('sPrefs').value },
+    });
+    view.textContent = r.system + '\n\n— Tools: ' + (r.tools.length ? r.tools.join(', ') : 'none');
+    view.hidden = false;
+    b.textContent = 'Refresh';
+    $('sPromptNote').textContent = S.route.view === 'chat' ? 'For this chat, with the settings in this window.' : 'For a new chat, with the settings in this window.';
+  } catch (e) { $('saveNote').textContent = e.message; }
+  b.disabled = false;
+});
 function searchRows() {
   $('sBraveRow').hidden = $('sSearch').value !== 'brave';
   $('sSearxRow').hidden = $('sSearch').value !== 'searxng';
@@ -1791,7 +1890,7 @@ $('saveSettings').addEventListener('click', async () => {
   const body = {
     models_dir: $('sModelsDir').value, ctx_size: $('sCtx').value, temperature: $('sTemp').value, server_args: $('sArgs').value,
     llama_bin: $('sBin').value, search_provider: $('sSearch').value, searxng_url: $('sSearx').value, mcp_servers: $('sMcp').value,
-    max_steps: $('sSteps').value, preferences: $('sPrefs').value,
+    max_steps: $('sSteps').value, preferences: $('sPrefs').value, system_prompt: systemDraft(),
   };
   if ($('sBrave').value !== 'set') body.brave_key = $('sBrave').value;
   for (const k of Object.keys(SW_DEFAULT)) body[k] = draft[k] ? '1' : '0';

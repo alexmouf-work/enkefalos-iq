@@ -93,6 +93,11 @@ class Call:
     meta: dict = field(default_factory=dict)
 
 
+def tools_on(settings: dict) -> bool:
+    """Settings, Prompt: "Send tools to the model". Off, the model gets no tool definitions and no tool instructions."""
+    return settings.get("tools_on", "1") == "1"
+
+
 class Toolbox:
     def __init__(self, app, chat: dict, settings: dict) -> None:
         self.app, self.chat, self.settings = app, chat, settings
@@ -103,6 +108,8 @@ class Toolbox:
 
     def definitions(self) -> list[dict]:
         s = self.settings
+        if not tools_on(s):
+            return []
         out = list(FILE_TOOLS) + [PLAN_TOOL]
         if s.get("web_on", "1") == "1":
             out += WEB_TOOLS
