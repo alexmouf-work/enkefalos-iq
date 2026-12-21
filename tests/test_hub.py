@@ -49,6 +49,28 @@ class Choices(unittest.TestCase):
                 hub.search("anything")
             self.assertLess(time.time() - start, 2)
 
+    def test_lookup_tables_are_left_out_of_the_fit(self):
+        import struct
+
+        def gguf(tensors):  # (name, offset): a header with no metadata, as in a later part of a split file
+            b = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), 0)
+            for name, off in tensors:
+                b += struct.pack("<Q", len(name)) + name.encode() + struct.pack("<I", 1) + struct.pack("<Q", 8)
+                b += struct.pack("<IQ", 20, off)
+            return b
+        head = gguf([("per_layer_token_embd.weight", 0)])
+        start = (len(head) + 31) // 32 * 32
+        self.assertEqual(hub.gguf_tensor_bytes(head, start + 11_520_000_000), {"per_layer_token_embd.weight": 11_520_000_000})
+        two = gguf([("a.weight", 0), ("b.weight", 4096)])
+        start = (len(two) + 31) // 32 * 32
+        self.assertEqual(hub.gguf_tensor_bytes(two, start + 5000), {"a.weight": 4096, "b.weight": 904})
+        with self.assertRaises(ValueError):
+            hub.gguf_tensor_bytes(two[:20], 10**9)                      # header cut short: unknown, not a guess
+        gib = 1024 ** 3
+        # Qwen4-35B-A3B UD-Q4_K_XL on a 12 GiB card with 31 GiB of memory: 36.2 GB, 11.5 GB of it a lookup table
+        self.assertEqual(hub.fit(36_240_000_000, 12 * gib, 31 * gib), "too_big")
+        self.assertEqual(hub.fit(36_240_000_000, 12 * gib, 31 * gib, lookup=11_520_000_000), "split")
+
     def test_flatten_and_skip_finished(self):
         with tempfile.TemporaryDirectory() as d:
             dl = hub.Download()

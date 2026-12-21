@@ -157,6 +157,8 @@ Settings, Model:
 | Memory only | No graphics card was found. |
 | Too large for this computer | It does not fit in the card and the memory together. |
 
+Some models, such as Qwen 4, keep a large lookup table in the file (`per_layer_token_embd`, 11–22 GB). The model reads only a few rows of it for each word, and llama.cpp maps the file, so the table needs almost no memory. The window reads the table's size from the file's header and leaves it out of the estimate. The row says how much of the file it is.
+
 The file goes to the models folder, in a folder with the repository's name. The model list shows it, and **Load it** loads it. A stopped download carries on where it stopped. Without a models folder, the app makes one next to its settings (`~/.enkefalos-iq/models`).
 
 ### System prompt

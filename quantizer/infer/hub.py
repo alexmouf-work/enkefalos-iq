@@ -9,10 +9,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import bundle, modelinfo, procs, system
@@ -111,10 +114,94 @@ def choices(siblings: list[tuple[str, int]]) -> list[dict]:
     return sorted(out, key=lambda g: g["bytes"])
 
 
-def fit(size: int, vram: int | None, ram: int | None) -> str:
+# Tables the model reads a few rows from for each token. llama.cpp maps the file, so only the rows it reads come
+# into memory: such a table needs neither the graphics card nor (much) memory. Qwen 4 keeps 11-22 GB in one.
+LOOKUP_TENSORS = ("per_layer_token_embd",)
+HEADER_READ = 256 * 1024
+
+
+def gguf_tensor_bytes(head: bytes, file_size: int) -> dict[str, int]:
+    """{tensor name: bytes} from the start of a GGUF file. Raises ValueError when `head` holds less than the header
+    (the first part of a model also holds its tokenizer: megabytes)."""
+    pos = 0
+
+    def take(n: int) -> bytes:
+        nonlocal pos
+        if pos + n > len(head):
+            raise ValueError("the header is longer than the bytes read")
+        pos += n
+        return head[pos - n:pos]
+
+    def u(fmt: str):
+        return struct.unpack("<" + fmt, take(struct.calcsize(fmt)))[0]
+
+    def text() -> str:
+        return take(u("Q")).decode("utf-8", "replace")
+
+    sizes = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
+
+    def skip(t: int) -> object:
+        if t == 8:
+            return text()
+        if t == 9:
+            inner, n = u("I"), u("Q")
+            for _ in range(n):
+                skip(inner)
+            return None
+        return u(sizes[t])
+
+    if take(4) != b"GGUF":
+        raise ValueError("not a GGUF file")
+    u("I")
+    n_tensors, n_kv = u("Q"), u("Q")
+    align = 32
+    for _ in range(n_kv):
+        k = text()
+        v = skip(u("I"))
+        if k == "general.alignment" and isinstance(v, int):
+            align = v
+    infos = []
+    for _ in range(n_tensors):
+        name = text()
+        for _ in range(u("I")):
+            u("Q")
+        u("I")
+        infos.append((u("Q"), name))
+    start = (pos + align - 1) // align * align
+    infos.sort()
+    out = {}
+    for i, (off, name) in enumerate(infos):
+        end = infos[i + 1][0] if i + 1 < len(infos) else file_size - start
+        out[name] = max(0, end - off)
+    return out
+
+
+def lookup_bytes(repo: str, choice: dict, token: str | None = None) -> int:
+    """Bytes of lookup tables in a download choice. Only the later parts of a split file are read (a few KB of
+    header each): the first part holds the tokenizer, megabytes of header. Unknown counts as 0."""
+    def one(name: str) -> int:
+        url = f"https://huggingface.co/{repo}/resolve/main/{name}"
+        headers = {"Range": f"bytes=0-{HEADER_READ - 1}", "User-Agent": "EnkefalosIQ"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15) as r:
+                sizes = gguf_tensor_bytes(r.read(HEADER_READ), choice["sizes"].get(name, 0))
+        except Exception:
+            return 0
+        return sum(b for n, b in sizes.items() if n.split(".")[0] in LOOKUP_TENSORS)
+    later = choice["files"][1:]
+    if not later:
+        return 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return sum(pool.map(one, later))
+
+
+def fit(size: int, vram: int | None, ram: int | None, lookup: int = 0) -> str:
     """Where a model of this size runs: 'gpu' (all on the graphics card), 'split' (card and memory), 'cpu'
-    (memory only, no card found) or 'too_big'. Leaves room for the context and the system."""
-    need = size + 1.5e9
+    (memory only, no card found) or 'too_big'. Leaves room for the context and the system. `lookup`: bytes of
+    lookup tables, read from the file as needed, so they are left out."""
+    need = size - lookup + 1.5e9
     if vram and need <= vram * 0.95:
         return "gpu"
     room = (vram or 0) * 0.9 + (ram or 0) * 0.7
@@ -150,8 +237,16 @@ def files(repo: str, token: str | None = None) -> dict:
     if not ch:
         raise HubError("This repository has no GGUF files to talk to. Quantize can make one from its weights.")
     vram, ram = system.total_vram(), system.total_ram()
-    for c in ch:
-        c["fit"] = fit(c["bytes"], vram, ram)
+    def read_tables():
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return list(pool.map(lambda c: lookup_bytes(info.id, c, token), ch))
+    try:
+        tables = _within(WAIT, read_tables)
+    except HubError:
+        tables = [0] * len(ch)                         # slow or refused: the plain estimate
+    for c, lookup in zip(ch, tables):
+        c["lookup"] = lookup
+        c["fit"] = fit(c["bytes"], vram, ram, lookup)
     gg = getattr(info, "gguf", None) or {}
     return {"repo": info.id, "choices": ch, "params": gg.get("total") if isinstance(gg, dict) else None,
             "architecture": gg.get("architecture") if isinstance(gg, dict) else None,

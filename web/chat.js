@@ -321,7 +321,8 @@ async function hubFiles(repo, back) {
     const row = el('div', 'zli');
     const tt = el('div', 'zli-t');
     tt.append(el('b', null, c.quant), el('span', null,
-      [fmtBytes(c.bytes), c.parts > 1 ? `${c.parts} parts` : '', c.folder, !c.complete ? 'parts missing' : ''].filter(Boolean).join(' · ')));
+      [fmtBytes(c.bytes), c.lookup ? `${fmtBytes(c.lookup)} of it is a lookup table, read as needed` : '',
+        c.parts > 1 ? `${c.parts} parts` : '', c.folder, !c.complete ? 'parts missing' : ''].filter(Boolean).join(' · ')));
     const f = FIT[c.fit] || FIT.split;
     row.append(tt, tag(f[0], f[1]));
     const dl = btn('Download', c.fit === 'too_big' ? 'zb' : 'zb zgo', async () => {
