@@ -1,0 +1,232 @@
+"""Model sets: the files one image or video model needs (denoiser, text encoder, VAE, LoRAs) and its settings.
+
+Files live in the image and video models folder, sorted into the folders sd-server reads:
+diffusion_models/, text_encoders/, vae/, clip_vision/, loras/ and checkpoints/. A file's id is its path in that
+folder, with forward slashes, which is also the id sd-server gives it.
+
+Built-in sets download their files from Hugging Face. A custom set uses files already in the folder.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from pathlib import Path
+
+from .. import system
+
+_lock = threading.Lock()
+
+
+def sets_file() -> Path:
+    return system.SETTINGS_DIR / "create" / "sets.json"
+
+# where each recipe slot's files go (sd-server finds them there)
+CATEGORY = {
+    "model": "checkpoints",
+    "diffusion_model": "diffusion_models", "high_noise_diffusion_model": "diffusion_models",
+    "llm": "text_encoders", "llm_vision": "text_encoders", "t5xxl": "text_encoders", "clip_l": "text_encoders",
+    "clip_g": "text_encoders", "umt5": "text_encoders",
+    "vae": "vae", "tae": "vae",
+    "clip_vision": "clip_vision",
+    "lora": "loras",
+}
+FOLDERS = ("checkpoints", "diffusion_models", "text_encoders", "vae", "clip_vision", "loras")
+KINDS = ("image", "video")
+
+# Image: Qwen-Image 2.1, uncensored by ChatR Labs' Omni fine-tune (merged), with AtomicChat's abliterated text
+# encoder in its AD-Q4_K layout (made and checked with stable-diffusion.cpp).
+_QWEN = [
+    {"slot": "diffusion_model", "repo": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
+     "file": "omni_v0.2/qwen-image-2.1-omni-v0.2-Q6_K.gguf", "size": 5996878624},
+    {"slot": "llm", "repo": "AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF",
+     "file": "Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf", "size": 5287517120},
+    {"slot": "vae", "repo": "Comfy-Org/Qwen-Image-2.1", "file": "vae/qwen_image_2.1_vae_bf16.safetensors",
+     "size": 675509688},
+]
+_QWEN_TURBO_LORA = {"slot": "lora", "repo": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
+                    "file": "omni_v0.2/chatrlabs-omni-turbo-v0.2-8step-fp32.safetensors", "size": 671150696,
+                    "multiplier": 1.0}
+
+# Video: Phr00t's WAN 2.2 Rapid all-in-one, NSFW merge v10, image to video, as GGUF (a re-upload by desirel).
+# Its weights are the Wan 2.1 I2V layout (with the CLIP image projection), so it uses the wan21-i2v recipe.
+_WAN = [
+    {"slot": "diffusion_model", "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+     "file": "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_M.gguf", "size": 10849052416},
+    {"slot": "t5xxl", "repo": "city96/umt5-xxl-encoder-gguf", "file": "umt5-xxl-encoder-Q8_0.gguf",
+     "size": 6043068256},
+    {"slot": "clip_vision", "repo": "Comfy-Org/Wan-2.1", "file": "split_files/clip_vision/clip_vision_h.safetensors",
+     "size": 1264219396},
+    {"slot": "vae", "repo": "Comfy-Org/Wan-2.1", "file": "split_files/vae/wan_2.1_vae.safetensors",
+     "size": 253815318},
+]
+
+PRESETS = [
+    {"id": "qwen-image-fast", "name": "Qwen-Image 2.1 Uncensored · Fast", "kind": "image", "recipe": "qwen-image-21",
+     "note": "8 steps with the Turbo LoRA. Text to image.",
+     "links": ["https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
+               "https://huggingface.co/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF"],
+     "files": _QWEN + [_QWEN_TURBO_LORA],
+     "defaults": {"steps": 8, "cfg": 1.0, "sampler": "euler", "width": 1024, "height": 1024}},
+    {"id": "qwen-image-best", "name": "Qwen-Image 2.1 Uncensored · Best quality", "kind": "image",
+     "recipe": "qwen-image-21",
+     "note": "35 steps at CFG 5, about 8 times slower than Fast. Same files, without the LoRA.",
+     "links": ["https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized"],
+     "files": list(_QWEN),
+     "defaults": {"steps": 35, "cfg": 5.0, "sampler": "euler", "width": 1024, "height": 1024}},
+    {"id": "wan-rapid-i2v", "name": "Wan 2.2 Rapid NSFW · Image to video", "kind": "video", "recipe": "wan21-i2v",
+     "note": "4 steps. Starts from an image: make one, then choose Animate.",
+     "links": ["https://huggingface.co/Phr00t/WAN2.2-14B-Rapid-AllInOne",
+               "https://huggingface.co/desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10"],
+     "files": list(_WAN), "needs_image": True,
+     "defaults": {"steps": 4, "cfg": 1.0, "sampler": "euler", "width": 832, "height": 480, "frames": 49, "fps": 16}},
+]
+
+DEFAULT_KEYS = ("steps", "cfg", "sampler", "width", "height", "frames", "fps", "negative", "flow_shift")
+
+
+def file_id(item: dict) -> str:
+    return f"{CATEGORY[item['slot']]}/{item['file']}"
+
+
+def present(root: Path, fid: str, size: int | None = None) -> bool:
+    p = root / fid
+    return p.is_file() and (not size or p.stat().st_size == size)
+
+
+# ---- custom sets ------------------------------------------------------------------------------------------
+
+def _clean_id(text: str) -> str:
+    return re.sub(r"[^a-z0-9-]+", "-", text.lower()).strip("-")[:40] or "set"
+
+
+def _safe_file(fid) -> str | None:
+    """A relative path inside the models folder, or None."""
+    if not isinstance(fid, str) or not fid.strip():
+        return None
+    fid = fid.strip().replace("\\", "/")
+    parts = fid.split("/")
+    if fid.startswith("/") or ":" in parts[0] or any(p in ("", ".", "..") for p in parts) or parts[0] not in FOLDERS:
+        return None
+    return fid
+
+
+def clean_custom(s: dict) -> dict:
+    """Keep known fields with plain values, so a damaged file or request cannot break the page."""
+    if not isinstance(s, dict):
+        raise ValueError("A model set must be an object.")
+    name = str(s.get("name") or "").strip()[:80]
+    kind = s.get("kind")
+    recipe = str(s.get("recipe") or "").strip()[:60]
+    if not name or kind not in KINDS or not re.fullmatch(r"[A-Za-z0-9._-]+", recipe or "-"):
+        raise ValueError("A model set needs a name, a kind (image or video) and a recipe.")
+    slots = {}
+    for k, v in (s.get("slots") or {}).items():
+        if k in CATEGORY and k != "lora":
+            f = _safe_file(v)
+            if f:
+                slots[k] = f
+    if not slots:
+        raise ValueError("Choose at least one file.")
+    loras = []
+    for l in (s.get("loras") or [])[:8]:
+        f = _safe_file((l or {}).get("path"))
+        if f:
+            try:
+                m = float(l.get("multiplier", 1.0))
+            except (TypeError, ValueError):
+                m = 1.0
+            loras.append({"path": f, "multiplier": max(-4.0, min(4.0, m))})
+    defaults = {}
+    for k in DEFAULT_KEYS:
+        v = (s.get("defaults") or {}).get(k)
+        if v in (None, ""):
+            continue
+        if k in ("sampler", "negative"):
+            defaults[k] = str(v)[:2000]
+        else:
+            try:
+                defaults[k] = float(v) if k in ("cfg", "flow_shift") else int(float(v))
+            except (TypeError, ValueError):
+                pass
+    sid = str(s.get("id") or "").strip()
+    if not sid.startswith("custom-"):
+        sid = "custom-" + _clean_id(name)
+    return {"id": sid[:60], "name": name, "kind": kind, "recipe": recipe, "slots": slots, "loras": loras,
+            "defaults": defaults, "needs_image": bool(s.get("needs_image")), "custom": True}
+
+
+def load_custom() -> list[dict]:
+    try:
+        raw = json.loads(sets_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for s in raw if isinstance(raw, list) else []:
+        try:
+            out.append(clean_custom(s))
+        except ValueError:
+            continue
+    return out
+
+
+def save_custom(s: dict) -> dict:
+    s = clean_custom(s)
+    if any(p["id"] == s["id"] for p in PRESETS):
+        raise ValueError("That name is taken by a built-in set.")
+    with _lock:
+        sets = [x for x in load_custom() if x["id"] != s["id"]] + [s]
+        sets_file().parent.mkdir(parents=True, exist_ok=True)
+        sets_file().write_text(json.dumps(sets, indent=2), encoding="utf-8")
+    return s
+
+
+def delete_custom(sid: str) -> None:
+    with _lock:
+        sets = [x for x in load_custom() if x["id"] != sid]
+        sets_file().parent.mkdir(parents=True, exist_ok=True)
+        sets_file().write_text(json.dumps(sets, indent=2), encoding="utf-8")
+
+
+# ---- all sets, as the page sees them ----------------------------------------------------------------------
+
+def resolve(s: dict) -> dict:
+    """A set as the generator uses it: {recipe, slots: {slot: id}, loras: [{path, multiplier}]}."""
+    if s.get("custom"):
+        return {"recipe": s["recipe"], "slots": dict(s["slots"]), "loras": list(s["loras"])}
+    slots, loras = {}, []
+    for f in s["files"]:
+        if f["slot"] == "lora":
+            loras.append({"path": file_id(f), "multiplier": f.get("multiplier", 1.0)})
+        else:
+            slots[f["slot"]] = file_id(f)
+    return {"recipe": s["recipe"], "slots": slots, "loras": loras}
+
+
+def status(s: dict, root: Path) -> dict:
+    """The set for the page, with which files are here and how much is left to download."""
+    out = {k: s.get(k) for k in ("id", "name", "kind", "recipe", "note", "links", "defaults", "needs_image")}
+    out["custom"] = bool(s.get("custom"))
+    if s.get("custom"):
+        ids = list(s["slots"].values()) + [l["path"] for l in s["loras"]]
+        missing = [i for i in ids if not present(root, i)]
+        out.update(files=[{"id": i, "here": i not in missing} for i in ids], missing=len(missing), left=0,
+                   ready=not missing, slots=s["slots"], loras=s["loras"])
+        return out
+    files, left = [], 0
+    for f in s["files"]:
+        here = present(root, file_id(f), f.get("size"))
+        files.append({"id": file_id(f), "repo": f["repo"], "file": f["file"], "size": f.get("size"), "here": here})
+        if not here:
+            left += f.get("size") or 0
+    out.update(files=files, missing=sum(not f["here"] for f in files), left=left, ready=all(f["here"] for f in files))
+    return out
+
+
+def all_sets() -> list[dict]:
+    return [dict(p) for p in PRESETS] + load_custom()
+
+
+def get(sid: str) -> dict | None:
+    return next((s for s in all_sets() if s["id"] == sid), None)

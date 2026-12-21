@@ -37,6 +37,7 @@ def main() -> int:
     ap.add_argument("app", type=Path)
     ap.add_argument("--model")
     ap.add_argument("--expect-llama", action="store_true")
+    ap.add_argument("--expect-sd", action="store_true")
     ap.add_argument("--port", type=int, default=8931)
     a = ap.parse_args()
     exe = a.app / f"Enkefalos IQ{EXE}"
@@ -73,6 +74,7 @@ def main() -> int:
         check("home page", isinstance(home_page, str) and "INFER" in home_page and "QUANTIZE" in home_page)
         check("chat page", "chat.js" in str(call(base, "/chat")))
         check("quantize page", "Quantize" in str(call(base, "/quantize")))
+        check("create page", "create.js" in str(call(base, "/create")))
         check("logo", len(urllib.request.urlopen(base + "/logo-256.png", timeout=10).read()) > 10_000)
         check("fast converter shipped", any(a.app.rglob("converter/fast_convert.py")))
         check("version label font", urllib.request.urlopen(base + "/fonts/Spectral-Regular.woff2", timeout=10).status == 200)
@@ -92,6 +94,16 @@ def main() -> int:
             v = subprocess.run([str(Path(tools["bin"]) / f"llama-server{EXE}"), "--version"], capture_output=True,
                                text=True, timeout=60)
             check("llama-server runs", v.returncode == 0, (v.stdout + v.stderr).strip().splitlines()[-1:])
+        if a.expect_sd:
+            cs = call(base, "/api/create/state")
+            found = (cs.get("engine") or {}).get("found") if isinstance(cs, dict) else None
+            check("sd-server found in the app folder", bool(found) and
+                  Path(found).resolve().is_relative_to(a.app.resolve()), str(found))
+            cat = call(base, "/api/create/catalog", timeout=180)
+            recipes = {r.get("id") for r in cat.get("recipes", [])} if isinstance(cat, dict) else set()
+            check("sd-server runs and lists the recipes the built-in sets use",
+                  {"qwen-image-21", "wan21-i2v"} <= recipes, json.dumps(cat)[:400])
+            call(base, "/api/create/engine/stop", {})
         if a.model:
             call(base, "/api/infer/load", {"model": str(Path(a.model).resolve())})
             rt = {}

@@ -22,6 +22,17 @@ def fake_bin(folder: Path) -> Path:
     return folder
 
 
+def fake_sd_bin(folder: Path) -> Path:
+    """A folder with a fake sd-server (stable-diffusion.cpp)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        raise RuntimeError("The fake sd-server needs a POSIX shell.")
+    server = folder / "sd-server"
+    server.write_text(f"#!/bin/sh\nexec \"{sys.executable}\" \"{HERE / 'fake_sd_server.py'}\" \"$@\"\n")
+    server.chmod(server.stat().st_mode | stat.S_IEXEC)
+    return folder
+
+
 MCP_SERVER = r'''
 import json, sys
 for line in sys.stdin:

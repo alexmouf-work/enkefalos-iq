@@ -1,0 +1,291 @@
+"""Create (image and video) end to end, against a fake sd-server: sets, requests, progress, cancel, gallery."""
+
+import base64
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from tests import fakes
+
+HOME = tempfile.mkdtemp(prefix="eiq-home-")
+os.environ["QUANTIZER_HOME"] = HOME
+
+from quantizer import gpu, system  # noqa: E402
+from quantizer.create import sets, work  # noqa: E402
+
+system.SETTINGS_DIR = Path(HOME)
+system.SETTINGS_FILE = system.SETTINGS_DIR / "settings.json"
+system.LOG_FILE = system.SETTINGS_DIR / "quantizer.log"
+
+PNG = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
+
+
+def put_files(root: Path, s: dict) -> None:
+    """Make the files of a built-in set, with their real sizes (sparse, so no disk is used)."""
+    for f in s["files"]:
+        p = root / sets.file_id(f)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("wb") as h:
+            h.truncate(f["size"])
+
+
+class Sets(unittest.TestCase):
+    def test_presets_resolve_to_sd_server_ids(self):
+        fast = sets.get("qwen-image-fast")
+        r = sets.resolve(fast)
+        self.assertEqual(r["recipe"], "qwen-image-21")
+        self.assertEqual(r["slots"]["diffusion_model"], "diffusion_models/omni_v0.2/qwen-image-2.1-omni-v0.2-Q6_K.gguf")
+        self.assertEqual(r["slots"]["llm"], "text_encoders/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf")
+        self.assertEqual(r["slots"]["vae"], "vae/vae/qwen_image_2.1_vae_bf16.safetensors")
+        self.assertEqual(r["loras"], [{"path": "loras/omni_v0.2/chatrlabs-omni-turbo-v0.2-8step-fp32.safetensors",
+                                       "multiplier": 1.0}])
+        self.assertEqual(sets.resolve(sets.get("qwen-image-best"))["loras"], [])
+        wan = sets.resolve(sets.get("wan-rapid-i2v"))
+        self.assertEqual(wan["recipe"], "wan21-i2v")
+        self.assertEqual(set(wan["slots"]), {"diffusion_model", "t5xxl", "clip_vision", "vae"})
+
+    def test_status_counts_what_is_left(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            s = sets.get("qwen-image-best")
+            st = sets.status(s, root)
+            self.assertFalse(st["ready"])
+            self.assertEqual(st["left"], sum(f["size"] for f in s["files"]))
+            put_files(root, s)
+            self.assertTrue(sets.status(s, root)["ready"])
+            # a file of the wrong size (a cut-off copy) is not counted as here
+            with (root / sets.file_id(s["files"][2])).open("wb") as h:
+                h.truncate(10)
+            st = sets.status(s, root)
+            self.assertFalse(st["ready"])
+            self.assertEqual(st["left"], s["files"][2]["size"])
+
+    def test_custom_sets_keep_paths_inside_the_folder(self):
+        ok = sets.clean_custom({"name": "My SDXL", "kind": "image", "recipe": "sdxl-checkpoint",
+                                "slots": {"model": "checkpoints/a.safetensors", "vae": "../../etc/passwd",
+                                          "llm": "C:/x.gguf", "bogus": "vae/x"},
+                                "loras": [{"path": "loras/a.safetensors", "multiplier": 9}, {"path": "/abs"}],
+                                "defaults": {"steps": "30", "cfg": "6.5", "width": "x"}})
+        self.assertEqual(ok["id"], "custom-my-sdxl")
+        self.assertEqual(ok["slots"], {"model": "checkpoints/a.safetensors"})
+        self.assertEqual(ok["loras"], [{"path": "loras/a.safetensors", "multiplier": 4.0}])
+        self.assertEqual(ok["defaults"], {"steps": 30, "cfg": 6.5})
+        with self.assertRaises(ValueError):
+            sets.clean_custom({"name": "x", "kind": "image", "recipe": "r", "slots": {"vae": "../x"}})
+        with self.assertRaises(ValueError):
+            sets.clean_custom({"name": "x", "kind": "sound", "recipe": "r", "slots": {"vae": "vae/x"}})
+
+
+class Requests(unittest.TestCase):
+    def test_image_request(self):
+        ep, body, keep = work.build_request(sets.get("qwen-image-fast"),
+                                            {"prompt": "a cat", "width": 1000, "height": 770, "seed": 42})
+        self.assertEqual(ep, "/sdcpp/v1/img_gen")
+        self.assertEqual((body["width"], body["height"]), (992, 768))   # multiples of 32
+        self.assertEqual(body["seed"], 42)
+        self.assertEqual(body["sample_params"]["sample_steps"], 8)
+        self.assertEqual(body["sample_params"]["guidance"]["txt_cfg"], 1.0)
+        self.assertEqual(body["model"]["recipe"], "qwen-image-21")
+        self.assertEqual(len(body["lora"]), 1)
+        self.assertEqual(keep["seed"], 42)
+
+    def test_random_seed_is_kept(self):
+        _, body, keep = work.build_request(sets.get("qwen-image-fast"), {"prompt": "a cat", "seed": -1})
+        self.assertGreaterEqual(body["seed"], 0)
+        self.assertEqual(body["seed"], keep["seed"])
+
+    def test_video_needs_a_start_image(self):
+        s = sets.get("wan-rapid-i2v")
+        with self.assertRaises(work.GenerateError):
+            work.build_request(s, {"prompt": "she turns"})
+        ep, body, keep = work.build_request(s, {"prompt": "she turns", "init_image": PNG, "width": 840, "height": 470})
+        self.assertEqual(ep, "/sdcpp/v1/vid_gen")
+        self.assertEqual((body["width"], body["height"]), (832, 464))   # multiples of 16
+        self.assertEqual((body["video_frames"], body["fps"], body["output_format"]), (49, 16, "webm"))
+        self.assertEqual(body["init_image"], PNG)
+        with self.assertRaises(work.GenerateError):
+            work.build_request(s, {"prompt": "x", "init_image": "data:text/html;base64,PGI+"})
+
+    def test_empty_prompt(self):
+        with self.assertRaises(work.GenerateError):
+            work.build_request(sets.get("qwen-image-fast"), {"prompt": "  "})
+
+    def test_gallery_names_are_safe(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(work.media_path(Path(d), "../settings.json"))
+            self.assertIsNone(work.media_path(Path(d), "a.exe"))
+            self.assertFalse(work.delete(Path(d), "../../x.png"))
+
+
+@unittest.skipIf(sys.platform == "win32", "the fake sd-server needs a POSIX shell")
+class CreateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="eiq-create-"))
+        cls.models = cls.tmp / "image-video-models"
+        cls.out = cls.tmp / "out"
+        bin_dir = fakes.fake_sd_bin(cls.tmp / "sdbin")
+        system.save_settings({"sd_bin": str(bin_dir), "create_dir": str(cls.models), "create_out": str(cls.out)})
+        for sid in ("qwen-image-fast", "wan-rapid-i2v"):
+            put_files(cls.models, sets.get(sid))
+        from quantizer.server import serve
+        cls.httpd, cls.port = serve(18960)
+        cls.app = cls.httpd.RequestHandlerClass.state.create
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.stop()
+        cls.httpd.RequestHandlerClass.state.infer.shutdown()
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def post(cls, path, body):
+        req = urllib.request.Request(f"http://127.0.0.1:{cls.port}{path}", data=json.dumps(body).encode(),
+                                     headers={"X-Quantizer": "1", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            return dict(json.load(e), status=e.code)
+
+    @classmethod
+    def get(cls, path, raw=False, headers=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{cls.port}{path}", headers=headers or {})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return (r.status, dict(r.headers), r.read()) if raw else json.load(r)
+
+    def wait(self, timeout=30):
+        end = time.time() + timeout
+        while time.time() < end:
+            g = self.get("/api/create/progress")["gen"]
+            if g["state"] not in ("starting", "running"):
+                return g
+            time.sleep(0.1)
+        self.fail("the generation did not end")
+
+    def requests(self):
+        f = system.SETTINGS_DIR / "create" / "engine" / "output" / "requests.jsonl"
+        return [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
+
+    def test_1_state(self):
+        st = self.get("/api/create/state")
+        self.assertTrue(st["engine"]["found"].endswith("sd-server"))
+        by = {s["id"]: s for s in st["sets"]}
+        self.assertTrue(by["qwen-image-fast"]["ready"])
+        self.assertTrue(by["wan-rapid-i2v"]["ready"])
+        self.assertEqual(st["model_dir"], str(self.models))
+
+    def test_2_image_then_gallery(self):
+        r = self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "a red fox", "seed": 7})
+        self.assertIn(r["state"], ("starting", "running"))
+        g = self.wait()
+        self.assertEqual(g["state"], "done", g)
+        item = g["result"]
+        self.assertTrue(item["file"].endswith(".png"))
+        self.assertEqual((item["seed"], item["prompt"], item["kind"]), (7, "a red fox", "image"))
+        sent = self.requests()[-1]
+        self.assertEqual(sent["path"], "/sdcpp/v1/img_gen")
+        self.assertEqual(sent["body"]["model"]["models"]["llm"],
+                         "text_encoders/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf")
+        status, headers, data = self.get(f"/api/create/media/{item['file']}", raw=True)
+        self.assertEqual(headers["Content-Type"], "image/png")
+        self.assertTrue(data.startswith(b"\x89PNG"))
+        items = self.get("/api/create/gallery")["items"]
+        self.assertEqual(items[0]["file"], item["file"])
+        self.assertTrue((self.out / item["file"]).is_file())
+        self.assertTrue((self.out / (Path(item["file"]).stem + ".json")).is_file())
+
+    def test_3_video_from_an_image_with_ranges(self):
+        r = self.post("/api/create/generate", {"set": "wan-rapid-i2v", "prompt": "she waves"})
+        self.assertIn("start image", r["error"])
+        self.post("/api/create/generate", {"set": "wan-rapid-i2v", "prompt": "she waves", "init_image": PNG,
+                                           "frames": 33})
+        g = self.wait()
+        self.assertEqual(g["state"], "done", g)
+        item = g["result"]
+        self.assertTrue(item["file"].endswith(".webm"))
+        self.assertEqual((item["frames"], item["fps"]), (33, 16))
+        status, headers, data = self.get(f"/api/create/media/{item['file']}", raw=True, headers={"Range": "bytes=0-3"})
+        self.assertEqual(status, 206)
+        self.assertEqual(data, b"\x1aE\xdf\xa3")
+        self.assertTrue(headers["Content-Range"].startswith("bytes 0-3/"))
+
+    def test_4_cancel(self):
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "slow cat"})
+        end = time.time() + 10
+        while self.get("/api/create/progress")["gen"]["progress"].get("stage") != "sampling" and time.time() < end:
+            time.sleep(0.05)
+        g = self.get("/api/create/progress")["gen"]
+        self.assertIn("preview", g)      # the latest step's picture comes with the progress
+        self.post("/api/create/cancel", {})
+        self.assertEqual(self.wait()["state"], "cancelled")
+
+    def test_5_failure_and_crash(self):
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "fail please"})
+        g = self.wait()
+        self.assertEqual(g["state"], "failed")
+        self.assertIn("out of memory", g["error"])
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "crash please"})
+        g = self.wait()
+        self.assertEqual(g["state"], "failed")
+        self.assertIn("sd-server stopped", g["error"])
+        # the next generation starts a new server
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "a calm lake"})
+        self.assertEqual(self.wait()["state"], "done")
+
+    def test_6_chat_model_takes_the_card(self):
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "slow owl"})
+        end = time.time() + 10
+        while self.get("/api/create/progress")["gen"]["state"] != "running" and time.time() < end:
+            time.sleep(0.05)
+        gpu.claim("infer")     # what Infer does before it loads a model
+        g = self.wait()
+        self.assertEqual(g["state"], "cancelled")
+        self.assertIn("chat model", g["error"])
+        self.assertFalse(self.app.engine.running())
+
+    def test_7_custom_set_and_catalog(self):
+        cat = self.get("/api/create/catalog")
+        ids = {f["id"] for f in cat["files"]}
+        self.assertIn("diffusion_models/omni_v0.2/qwen-image-2.1-omni-v0.2-Q6_K.gguf", ids)
+        self.assertIn("qwen-image-21", {r["id"] for r in cat["recipes"]})
+        s = self.post("/api/create/sets", {"name": "Mine", "kind": "image", "recipe": "qwen-image-21",
+                                           "slots": {"diffusion_model": "diffusion_models/omni_v0.2/qwen-image-2.1-omni-v0.2-Q6_K.gguf",
+                                                     "llm": "text_encoders/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf"},
+                                           "defaults": {"steps": 3}})
+        self.assertEqual(s["id"], "custom-mine")
+        st = {x["id"]: x for x in self.get("/api/create/state")["sets"]}
+        self.assertTrue(st["custom-mine"]["ready"])
+        self.post("/api/create/generate", {"set": "custom-mine", "prompt": "a boat"})
+        self.assertEqual(self.wait()["state"], "done")
+        self.assertEqual(self.requests()[-1]["body"]["sample_params"]["sample_steps"], 3)
+        self.post("/api/create/sets/delete", {"id": "custom-mine"})
+        self.assertNotIn("custom-mine", {x["id"] for x in self.get("/api/create/state")["sets"]})
+
+    def test_8_delete_from_gallery(self):
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "to delete"})
+        item = self.wait()["result"]
+        self.assertEqual(self.post("/api/create/delete", {"file": item["file"]}), {"ok": True})
+        self.assertFalse((self.out / item["file"]).exists())
+        self.assertNotIn(item["file"], [i["file"] for i in self.get("/api/create/gallery")["items"]])
+
+    def test_9_missing_files_block_generation(self):
+        st = {x["id"]: x for x in self.get("/api/create/state")["sets"]}
+        self.assertTrue(st["qwen-image-best"]["ready"])   # shares the Fast set's files
+        r = self.post("/api/create/generate", {"set": "nope", "prompt": "x"})
+        self.assertEqual(r["status"], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,723 @@
+/* The Create page: images and videos with stable-diffusion.cpp. It talks to the local server only. */
+'use strict';
+
+wireTheme();
+
+const ui = {
+  kind: localStorage.getItem('create-kind') || 'image',
+  sets: [],
+  chosen: JSON.parse(localStorage.getItem('create-sets') || '{}'),   // kind -> set id
+  engine: null,
+  download: null,
+  gen: null,
+  gallery: [],
+  start: null,          // start image for a video: {data, w, h}
+  showing: null,        // the gallery item in the viewer
+  timer: null,
+  settings: {},
+  wasBusy: false,
+};
+
+const SIZES = [
+  ['Square', 1, 1], ['Portrait 4:5', 4, 5], ['Portrait 2:3', 2, 3], ['Tall 9:16', 9, 16],
+  ['Landscape 5:4', 5, 4], ['Landscape 3:2', 3, 2], ['Wide 16:9', 16, 9],
+];
+const SECONDS = [1, 2, 3, 4, 5, 6, 8, 10];
+const STAGES = {
+  starting: 'Starting the engine', queued: 'Waiting', waiting: 'Waiting', preparing: 'Loading the model',
+  conditioning: 'Reading the prompt', sampling: 'Drawing', vae_encode: 'Reading the start image',
+  vae_decode: 'Finishing', audio_decode: 'Finishing the sound', upscaling: 'Upscaling', encoding: 'Saving',
+};
+
+const set = () => ui.sets.find((s) => s.id === ui.chosen[ui.kind] && s.kind === ui.kind)
+  || ui.sets.find((s) => s.kind === ui.kind && s.ready) || ui.sets.find((s) => s.kind === ui.kind);
+const busy = () => ui.gen && ['starting', 'running'].includes(ui.gen.state);
+const downloading = () => ui.download && ui.download.state === 'downloading';
+const media = (f) => `/api/create/media/${encodeURIComponent(f)}`;
+
+function showErr(id, msg) {
+  const e = $(id);
+  e.textContent = msg || '';
+  e.hidden = !msg;
+}
+
+// ---- state ----------------------------------------------------------------------------------------
+
+async function load() {
+  const st = await api('/api/create/state');
+  ui.sets = st.sets;
+  ui.engine = st.engine;
+  ui.download = st.download;
+  ui.gen = st.gen;
+  ui.settings = st.settings;
+  ui.dirs = { models: st.model_dir, out: st.out_dir };
+  $('engineNotice').hidden = !!st.engine.found;
+  renderKind();
+  renderSets();
+  renderDownload();
+  renderRun();
+  if (busy() || downloading()) poll();
+}
+
+async function loadGallery() {
+  try {
+    ui.gallery = (await api('/api/create/gallery')).items;
+  } catch (e) { ui.gallery = []; }
+  renderGallery();
+  if (!ui.showing && ui.gallery.length && !busy()) show(ui.gallery[0]);
+}
+
+function poll() {
+  clearTimeout(ui.timer);
+  ui.timer = setTimeout(async () => {
+    try {
+      const p = await api('/api/create/progress');
+      const was = ui.download && ui.download.state;
+      ui.gen = p.gen;
+      ui.download = p.download;
+      renderRun();
+      renderDownload();
+      if (was === 'downloading' && p.download.state !== 'downloading') await load();
+      if (ui.wasBusy && !busy()) finished();
+      ui.wasBusy = busy();
+    } catch (e) { /* the next poll tries again */ }
+    if (busy() || downloading()) poll();
+  }, 600);
+}
+
+function finished() {
+  const g = ui.gen;
+  if (g.state === 'done' && g.result) {
+    loadGallery().then(() => show(g.result));
+  } else {
+    if (g.state === 'failed') showErr('genErr', g.error || 'The generation failed.');
+    else if (g.state === 'cancelled' && g.error) showErr('genErr', g.error);
+    // no new result: show what was there before
+    const back = ui.before || ui.gallery[0];
+    if (back) show(back);
+    else { $('viewMedia').replaceChildren(el('p', 'zq view-empty', 'Your picture or video shows here.')); $('viewInfo').hidden = true; }
+  }
+  renderRun();
+}
+
+// ---- kind and model sets --------------------------------------------------------------------------
+
+function renderKind() {
+  document.querySelectorAll('#kindSeg .zsegb').forEach((b) => {
+    const on = b.dataset.kind === ui.kind;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  document.querySelectorAll('.vid').forEach((n) => { n.hidden = ui.kind !== 'video'; });
+  $('prompt').placeholder = ui.kind === 'video' ? 'Describe what happens in the video' : 'Describe the picture';
+  applyDefaults();
+}
+
+function applyDefaults() {
+  const s = set();
+  const d = (s && s.defaults) || {};
+  $('steps').value = d.steps ?? 20;
+  $('cfg').value = d.cfg ?? 1;
+  $('fps').value = d.fps ?? 16;
+  renderSizes();
+  renderFrames();
+  renderStart();
+}
+
+function renderSizes() {
+  const s = set();
+  const d = (s && s.defaults) || {};
+  const w0 = d.width || 1024, h0 = d.height || 1024, area = w0 * h0;
+  const mult = ui.kind === 'video' ? 16 : 32;
+  const sel = $('size');
+  const was = sel.value;
+  sel.replaceChildren();
+  const add = (label, w, h) => {
+    const o = el('option', null, `${label} · ${w}×${h}`);
+    o.value = `${w}x${h}`;
+    sel.append(o);
+  };
+  if (ui.kind === 'video' && ui.start) {
+    const [w, h] = fitArea(ui.start.w / ui.start.h, area, mult);
+    add('Like the start image', w, h);
+  }
+  add('Model default', w0, h0);
+  for (const [label, a, b] of SIZES) {
+    const [w, h] = fitArea(a / b, area, mult);
+    if (w === w0 && h === h0) continue;
+    add(label, w, h);
+  }
+  if ([...sel.options].some((o) => o.value === was) && !(ui.kind === 'video' && ui.start)) sel.value = was;
+}
+
+function fitArea(ratio, area, mult) {
+  let w = Math.sqrt(area * ratio), h = w / ratio;
+  w = Math.max(mult, Math.round(w / mult) * mult);
+  h = Math.max(mult, Math.round(h / mult) * mult);
+  return [w, h];
+}
+
+function renderFrames() {
+  const sel = $('frames');
+  const fps = Math.max(1, +$('fps').value || 16);
+  const s = set();
+  const want = (s && s.defaults && s.defaults.frames) || 49;
+  const was = sel.value;
+  sel.replaceChildren();
+  for (const sec of SECONDS) {
+    const n = Math.round((sec * fps) / 4) * 4 + 1;    // Wan wants 4n + 1 frames
+    const o = el('option', null, `${sec} s · ${n} frames`);
+    o.value = String(n);
+    sel.append(o);
+  }
+  const vals = [...sel.options].map((o) => +o.value);
+  const pick = was && vals.includes(+was) ? +was : vals.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
+  sel.value = String(pick);
+}
+
+function renderSets() {
+  const list = $('setList');
+  list.replaceChildren();
+  const mine = ui.sets.filter((s) => s.kind === ui.kind);
+  const cur = set();
+  for (const s of mine) {
+    const row = el('div', 'cset' + (cur && cur.id === s.id ? ' on' : ''));
+    row.setAttribute('role', 'radio');
+    row.setAttribute('aria-checked', String(!!(cur && cur.id === s.id)));
+    row.tabIndex = 0;
+    const dot = el('span', 'dotc');
+    const t = el('div', 'cset-t');
+    t.append(el('b', null, s.name));
+    if (s.note) t.append(el('span', null, s.note));
+    const tag = el('span', 't ' + (s.ready ? 't-green' : 't-yel'),
+      s.ready ? 'Ready' : s.custom ? `${s.missing} file${s.missing === 1 ? '' : 's'} missing` : `${fmtBytes(s.left)} to download`);
+    row.append(dot, t, tag);
+    if (!s.ready && !s.custom) {
+      const b = el('button', 'zb small', 'Download');
+      b.type = 'button';
+      b.disabled = downloading();
+      b.addEventListener('click', (e) => { e.stopPropagation(); startDownload(s, b); });
+      row.append(b);
+    }
+    if (s.custom) {
+      const x = iconButton('bin', `Remove ${s.name}`, 'zb zib small');
+      x.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!x.dataset.armed) { x.dataset.armed = '1'; x.title = 'Click again to remove'; x.classList.add('danger'); return; }
+        await api('/api/create/sets/delete', { id: s.id });
+        await load();
+      });
+      row.append(x);
+    }
+    const choose = () => {
+      ui.chosen[ui.kind] = s.id;
+      localStorage.setItem('create-sets', JSON.stringify(ui.chosen));
+      renderSets();
+      applyDefaults();
+    };
+    row.addEventListener('click', choose);
+    row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
+    list.append(row);
+    if (cur && cur.id === s.id && s.links && s.links.length) {
+      const links = el('div', 'cset-links');
+      for (const u of s.links) {
+        const a = el('a', null, u.replace('https://huggingface.co/', ''));
+        a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        links.append(a);
+      }
+      list.append(links);
+    }
+  }
+  if (!mine.length) list.append(el('p', 'zq pad', 'No model sets for this yet.'));
+  renderGo();
+}
+
+async function startDownload(s, btn) {
+  btn.disabled = true;
+  try {
+    ui.download = await api('/api/create/download', { set: s.id });
+    renderDownload();
+    renderSets();
+    poll();
+  } catch (e) {
+    btn.disabled = false;
+    showErr('genErr', e.message);
+  }
+}
+
+function renderDownload() {
+  const d = ui.download;
+  const box = $('dlBox');
+  if (!d || d.state === 'idle' || (d.state === 'done' && !box.dataset.seen)) { box.hidden = true; return; }
+  box.hidden = false;
+  const s = ui.sets.find((x) => x.id === d.set);
+  const pct = d.total ? Math.min(100, (100 * d.done) / d.total) : 0;
+  $('dlBar').firstElementChild.style.width = `${pct}%`;
+  $('dlBar').classList.toggle('live', d.state === 'downloading');
+  $('dlBar').classList.toggle('failed', d.state === 'failed');
+  $('dlCancel').hidden = d.state !== 'downloading';
+  if (d.state === 'downloading') {
+    box.dataset.seen = '1';
+    $('dlTitle').textContent = `Downloading ${s ? s.name : ''}`;
+    const left = d.left ? ` · ${fmtClock(d.left)} left` : '';
+    const rate = d.rate ? ` · ${fmtBytes(d.rate)}/s` : '';
+    $('dlText').textContent = `${fmtBytes(d.done)} of ${fmtBytes(d.total)}${rate}${left}`;
+    $('dlFile').textContent = d.file ? d.file.split('/').pop() : '';
+  } else if (d.state === 'done') {
+    $('dlTitle').textContent = 'Downloaded';
+    $('dlText').textContent = s ? s.name : '';
+    $('dlFile').textContent = '';
+  } else {
+    $('dlTitle').textContent = d.state === 'cancelled' ? 'Download cancelled' : 'Download stopped';
+    $('dlText').textContent = d.state === 'failed' ? (d.error || '') : 'Download again to carry on from where it stopped.';
+    $('dlFile').textContent = '';
+  }
+}
+
+$('dlCancel').addEventListener('click', () => api('/api/create/download/cancel', {}));
+
+// ---- start image (video) ------------------------------------------------------------------------------
+
+function renderStart() {
+  const s = set();
+  $('startBox').hidden = ui.kind !== 'video';
+  $('startImg').hidden = !ui.start;
+  $('startClear').hidden = !ui.start;
+  $('startHint').hidden = !!ui.start;
+  if (ui.start) $('startImg').src = ui.start.data;
+  $('startHint').textContent = s && s.needs_image
+    ? 'Start image (needed): drop a picture here, or choose one'
+    : 'Start image (optional): drop a picture here, or choose one';
+  renderGo();
+}
+
+function readImage(blob) {
+  return new Promise((resolve, reject) => {
+    if (!/^image\/(png|jpeg|webp)$/.test(blob.type)) { reject(new Error('Choose a PNG, JPEG or WebP picture.')); return; }
+    const r = new FileReader();
+    r.onload = () => {
+      const img = new Image();
+      img.onload = () => resolve({ data: r.result, w: img.naturalWidth, h: img.naturalHeight });
+      img.onerror = () => reject(new Error('That picture cannot be read.'));
+      img.src = r.result;
+    };
+    r.onerror = () => reject(new Error('That picture cannot be read.'));
+    r.readAsDataURL(blob);
+  });
+}
+
+async function setStart(blob) {
+  try {
+    ui.start = await readImage(blob);
+    showErr('genErr', '');
+  } catch (e) { showErr('genErr', e.message); }
+  renderSizes();
+  renderStart();
+}
+
+$('startPick').addEventListener('click', () => $('startFile').click());
+$('startDrop').addEventListener('click', () => $('startFile').click());
+$('startDrop').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('startFile').click(); } });
+$('startFile').addEventListener('change', (e) => { if (e.target.files[0]) setStart(e.target.files[0]); e.target.value = ''; });
+$('startClear').addEventListener('click', () => { ui.start = null; renderSizes(); renderStart(); });
+$('startDrop').addEventListener('dragover', (e) => { e.preventDefault(); $('startDrop').classList.add('over'); });
+$('startDrop').addEventListener('dragleave', () => $('startDrop').classList.remove('over'));
+$('startDrop').addEventListener('drop', (e) => {
+  e.preventDefault();
+  $('startDrop').classList.remove('over');
+  const f = e.dataTransfer.files[0];
+  if (f) setStart(f);
+});
+
+// ---- generate ---------------------------------------------------------------------------------------
+
+function renderGo() {
+  const s = set();
+  const go = $('goBtn');
+  go.textContent = ui.kind === 'video' ? 'Make video' : 'Make image';
+  go.hidden = busy();
+  $('cancelBtn').hidden = !busy();
+  go.disabled = !s || !s.ready || !ui.engine || !ui.engine.found || downloading()
+    || (ui.kind === 'video' && s.needs_image && !ui.start);
+}
+
+async function generate() {
+  const s = set();
+  if (!s) return;
+  showErr('genErr', '');
+  const [w, h] = $('size').value.split('x').map(Number);
+  const body = {
+    set: s.id, prompt: $('prompt').value, negative: $('negative').value, width: w, height: h,
+    steps: $('steps').value, cfg: $('cfg').value, seed: $('seed').value === '' ? -1 : $('seed').value,
+  };
+  if (ui.kind === 'video') {
+    body.frames = $('frames').value;
+    body.fps = $('fps').value;
+    if (ui.start) body.init_image = ui.start.data;
+  }
+  $('goBtn').disabled = true;
+  try {
+    ui.gen = await api('/api/create/generate', body);
+    ui.wasBusy = true;
+    ui.before = ui.showing;
+    ui.showing = null;
+    renderRun();
+    poll();
+  } catch (e) {
+    showErr('genErr', e.message);
+  }
+  renderGo();
+}
+
+$('goBtn').addEventListener('click', generate);
+$('cancelBtn').addEventListener('click', () => api('/api/create/cancel', {}));
+$('prompt').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('goBtn').disabled && !$('goBtn').hidden) generate();
+});
+$('seedRand').addEventListener('click', () => { $('seed').value = ''; });
+$('fps').addEventListener('change', renderFrames);
+
+function renderRun() {
+  const g = ui.gen;
+  const run = busy();
+  $('viewRun').hidden = !run;
+  renderGo();
+  if (!run) return;
+  const p = g.progress || {};
+  const stage = STAGES[p.stage] || (p.stage ? p.stage.replace(/_/g, ' ') : 'Working');
+  $('runStage').textContent = stage + (p.detail === 'high_noise' ? ' (rough pass)' : p.detail === 'low_noise' ? ' (detail pass)' : '');
+  const steps = p.unit === 'steps' && p.total ? `Step ${p.completed} of ${p.total} · ` : '';
+  $('runText').textContent = steps + fmtClock(g.elapsed);
+  const pct = p.unit && p.total ? (100 * (p.completed || 0)) / p.total : 0;
+  $('runBar').firstElementChild.style.width = `${pct}%`;
+  const box = $('viewMedia');
+  if (g.preview && g.preview.b64) {
+    let img = box.querySelector('img.preview');
+    if (!img) {
+      box.replaceChildren();
+      img = el('img', 'preview');
+      img.alt = 'Preview of the picture being made';
+      box.append(img);
+    }
+    img.src = `data:image/png;base64,${g.preview.b64}`;
+  } else if (!box.querySelector('img.preview')) {
+    box.replaceChildren(el('div', 'view-wait'));
+    box.firstChild.append(loader('loader-sm'), el('span', 'zq', ui.kind === 'video' ? 'Making the video…' : 'Making the picture…'));
+  }
+  $('viewInfo').hidden = true;
+}
+
+// ---- viewer and gallery -------------------------------------------------------------------------------
+
+function show(item) {
+  ui.showing = item;
+  const box = $('viewMedia');
+  box.replaceChildren();
+  if (/\.(webm|mp4)$/.test(item.file)) {
+    const v = el('video');
+    v.src = media(item.file);
+    v.controls = true; v.loop = true; v.autoplay = true; v.muted = true; v.playsInline = true;
+    box.append(v);
+  } else {
+    const img = el('img');
+    img.src = media(item.file);
+    img.alt = item.prompt;
+    box.append(img);
+  }
+  $('viewInfo').hidden = false;
+  $('viewPrompt').textContent = item.prompt;
+  const bits = [item.set_name, `${item.width}×${item.height}`, `${item.steps} steps`, `CFG ${item.cfg}`, `seed ${item.seed}`];
+  if (item.kind === 'video') bits.push(`${item.frames} frames at ${item.fps} fps`);
+  if (item.seconds) bits.push(`made in ${fmtClock(item.seconds)}`);
+  $('viewMeta').textContent = bits.filter(Boolean).join(' · ');
+  const acts = $('viewActs');
+  acts.replaceChildren();
+  const btn = (label, fn, cls = 'zb small') => {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.addEventListener('click', () => fn(b));
+    acts.append(b);
+    return b;
+  };
+  if (item.kind === 'image') btn('Animate', () => animate(item));
+  btn('Use settings', () => reuse(item));
+  btn('Copy prompt', (b) => copyText(item.prompt, b));
+  const del = btn('Delete', async (b) => {
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to delete'; b.classList.add('danger'); return; }
+    await api('/api/create/delete', { file: item.file });
+    ui.showing = null;
+    $('viewMedia').replaceChildren(el('p', 'zq view-empty', 'Deleted.'));
+    $('viewInfo').hidden = true;
+    loadGallery();
+  });
+  del.classList.add('right');
+  renderGallery();
+}
+
+async function animate(item) {
+  const blob = await (await fetch(media(item.file))).blob();
+  ui.kind = 'video';
+  localStorage.setItem('create-kind', ui.kind);
+  await setStart(blob);
+  renderKind();
+  renderSets();
+  $('prompt').value = '';
+  $('prompt').placeholder = 'Describe what happens: the movement, the camera';
+  $('prompt').focus();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function reuse(item) {
+  const s = ui.sets.find((x) => x.id === item.set);
+  if (s && s.kind !== ui.kind) { ui.kind = s.kind; localStorage.setItem('create-kind', ui.kind); }
+  if (s) { ui.chosen[s.kind] = s.id; localStorage.setItem('create-sets', JSON.stringify(ui.chosen)); }
+  renderKind();
+  renderSets();
+  $('prompt').value = item.prompt;
+  $('negative').value = item.negative || '';
+  $('steps').value = item.steps;
+  $('cfg').value = item.cfg;
+  $('seed').value = item.seed;
+  const v = `${item.width}x${item.height}`;
+  if (![...$('size').options].some((o) => o.value === v)) {
+    const o = el('option', null, `As before · ${item.width}×${item.height}`);
+    o.value = v;
+    $('size').prepend(o);
+  }
+  $('size').value = v;
+  if (item.kind === 'video') {
+    $('fps').value = item.fps;
+    renderFrames();
+    if (![...$('frames').options].some((o) => +o.value === +item.frames)) {
+      const o = el('option', null, `${item.frames} frames`);
+      o.value = String(item.frames);
+      $('frames').prepend(o);
+    }
+    $('frames').value = String(item.frames);
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function renderGallery() {
+  const g = $('gallery');
+  g.replaceChildren();
+  for (const item of ui.gallery) {
+    const b = el('button', 'gal-i' + (ui.showing && ui.showing.file === item.file ? ' on' : ''));
+    b.type = 'button';
+    b.title = item.prompt;
+    b.setAttribute('aria-label', `${item.kind === 'video' ? 'Video' : 'Picture'}: ${item.prompt}`);
+    if (item.kind === 'video') {
+      const v = el('video');
+      v.src = `${media(item.file)}#t=0.1`;
+      v.muted = true; v.preload = 'metadata'; v.playsInline = true;
+      b.append(v, el('span', 'gal-tag', 'Video'));
+    } else {
+      const img = el('img');
+      img.src = media(item.file);
+      img.loading = 'lazy';
+      img.alt = '';
+      b.append(img);
+    }
+    b.addEventListener('click', () => { if (!busy()) show(item); });
+    g.append(b);
+  }
+  $('galEmpty').hidden = ui.gallery.length > 0;
+}
+
+$('openOut').addEventListener('click', () => api('/api/create/open', { what: 'outputs' }).catch((e) => showErr('genErr', e.message)));
+$('openModels').addEventListener('click', () => api('/api/create/open', { what: 'models' }).catch((e) => showErr('genErr', e.message)));
+
+document.querySelectorAll('#kindSeg .zsegb').forEach((b) => b.addEventListener('click', () => {
+  ui.kind = b.dataset.kind;
+  localStorage.setItem('create-kind', ui.kind);
+  renderKind();
+  renderSets();
+}));
+
+// ---- settings ---------------------------------------------------------------------------------------
+
+function openVeil(id) {
+  $(id).hidden = false;
+  const f = $(id).querySelector('input, select, textarea, button:not([data-close])');
+  if (f) f.focus();
+}
+document.querySelectorAll('.veil').forEach((v) => {
+  v.addEventListener('click', (e) => { if (e.target === v) v.hidden = true; });
+  v.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { v.hidden = true; }));
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelectorAll('.veil').forEach((v) => { v.hidden = true; });
+});
+
+function openSettings() {
+  const s = ui.settings || {};
+  $('sCreateDir').value = s.create_dir || '';
+  $('sCreateDir').placeholder = ui.dirs ? ui.dirs.models : '';
+  $('sCreateOut').value = s.create_out || '';
+  $('sCreateOut').placeholder = ui.dirs ? ui.dirs.out : '';
+  $('sSdArgs').value = s.sd_args || '';
+  $('sSdBin').value = s.sd_bin || '';
+  const st = $('sSdStatus');
+  st.className = 'status ' + (ui.engine && ui.engine.found ? 'ok' : 'no');
+  st.textContent = ui.engine && ui.engine.found ? `Found: ${ui.engine.found}` : 'sd-server not found';
+  openVeil('veil');
+}
+$('settingsBtn').addEventListener('click', openSettings);
+document.querySelectorAll('[data-open-settings]').forEach((b) => b.addEventListener('click', openSettings));
+document.querySelectorAll('[data-pick-into]').forEach((b) => b.addEventListener('click', async () => {
+  const input = $(b.dataset.pickInto);
+  try {
+    const r = await api('/api/pick', { kind: 'folder', start: input.value || input.placeholder || '' });
+    if (r.path) input.value = r.path;
+  } catch (e) { input.focus(); }
+}));
+$('saveSettings').addEventListener('click', async () => {
+  await api('/api/settings', {
+    create_dir: $('sCreateDir').value.trim(), create_out: $('sCreateOut').value.trim(),
+    sd_args: $('sSdArgs').value.trim(), sd_bin: $('sSdBin').value.trim(),
+  });
+  $('veil').hidden = true;
+  await load();
+  loadGallery();
+});
+
+// ---- custom model set ---------------------------------------------------------------------------------
+
+const SLOT_FOLDER = {
+  model: 'checkpoints', diffusion_model: 'diffusion_models', high_noise_diffusion_model: 'diffusion_models',
+  llm: 'text_encoders', llm_vision: 'text_encoders', t5xxl: 'text_encoders', clip_l: 'text_encoders',
+  clip_g: 'text_encoders', umt5: 'text_encoders', vae: 'vae', tae: 'vae', clip_vision: 'clip_vision',
+};
+const SLOT_NAME = {
+  model: 'Checkpoint (all in one)', diffusion_model: 'Diffusion model', high_noise_diffusion_model: 'High-noise diffusion model',
+  llm: 'Text encoder', llm_vision: 'Vision projector', t5xxl: 'Text encoder (T5)', clip_l: 'CLIP-L', clip_g: 'CLIP-G',
+  vae: 'VAE', tae: 'Tiny VAE', clip_vision: 'CLIP vision',
+};
+let catalog = null;
+
+async function openCustom() {
+  openVeil('setVeil');
+  showErr('csErr', '');
+  $('csSave').disabled = true;
+  const body = $('csBody');
+  body.replaceChildren(el('p', 'zq', 'Reading the models folder…'));
+  try {
+    catalog = await api('/api/create/catalog');
+  } catch (e) {
+    body.replaceChildren();
+    showErr('csErr', e.message);
+    return;
+  }
+  const field = (label, node) => {
+    body.append(el('label', 'set-l', label), node);
+    return node;
+  };
+  body.replaceChildren();
+  const name = field('Name', el('input', 'zin'));
+  name.id = 'csName';
+  name.placeholder = 'e.g. My SDXL model';
+  const kind = field('Makes', el('select', 'zin'));
+  kind.id = 'csKind';
+  for (const k of ['image', 'video']) { const o = el('option', null, k === 'image' ? 'Images' : 'Videos'); o.value = k; kind.append(o); }
+  kind.value = ui.kind;
+  const recipe = field('Model family (recipe)', el('select', 'zin'));
+  recipe.id = 'csRecipe';
+  for (const r of catalog.recipes) { const o = el('option', null, r.name || r.id); o.value = r.id; recipe.append(o); }
+  const slots = el('div', 'cs-slots');
+  body.append(slots);
+  const lora = field('LoRA (optional)', el('select', 'zin'));
+  lora.id = 'csLora';
+  const loraMul = field('LoRA strength', el('input', 'zin num'));
+  loraMul.id = 'csLoraMul';
+  loraMul.type = 'number'; loraMul.step = '0.05'; loraMul.value = '1';
+  const opts = el('div', 'grid cs-grid');
+  const num = (label, id, val) => {
+    const l = el('label', 'f');
+    const i = el('input', 'zin num');
+    i.id = id; i.type = 'number'; i.value = val ?? '';
+    l.append(el('span', null, label), i);
+    opts.append(l);
+    return i;
+  };
+  body.append(el('span', 'set-l', 'Defaults'), opts);
+  const needs = el('label', 'check');
+  const needsBox = el('input');
+  needsBox.type = 'checkbox'; needsBox.id = 'csNeeds';
+  needs.append(needsBox, el('span', null, 'Needs a start image (image-to-video models)'));
+  body.append(needs);
+
+  const fill = () => {
+    const r = catalog.recipes.find((x) => x.id === recipe.value) || {};
+    slots.replaceChildren();
+    for (const sl of r.slots || []) {
+      const folder = SLOT_FOLDER[sl.id];
+      if (!folder) continue;
+      const sel = el('select', 'zin');
+      sel.dataset.slot = sl.id;
+      const none = el('option', null, sl.required ? 'Choose a file' : 'None');
+      none.value = '';
+      sel.append(none);
+      for (const f of catalog.files.filter((f) => f.id.startsWith(folder + '/'))) {
+        const o = el('option', null, f.name || f.id);
+        o.value = f.id;
+        sel.append(o);
+      }
+      const label = `${sl.label || SLOT_NAME[sl.id] || sl.id}${sl.required ? '' : ' (optional)'} · ${folder}`;
+      slots.append(el('label', 'set-l', label), sel);
+      sel.addEventListener('change', check);
+    }
+    lora.replaceChildren(el('option', null, 'None'));
+    lora.firstChild.value = '';
+    for (const f of catalog.files.filter((f) => f.id.startsWith('loras/'))) {
+      const o = el('option', null, f.name || f.id); o.value = f.id; lora.append(o);
+    }
+    const d = r.defaults || {};
+    opts.replaceChildren();
+    num('Steps', 'csSteps', d.steps);
+    num('CFG', 'csCfg', d.cfg_scale);
+    num('Width', 'csW', d.width);
+    num('Height', 'csH', d.height);
+    if (kind.value === 'video') { num('Frames', 'csFrames', d.video_frames); num('FPS', 'csFps', d.fps); }
+    needsBox.checked = /i2v|flf2v|img2vid/i.test(r.id || '');
+    check();
+  };
+  const check = () => {
+    const r = catalog.recipes.find((x) => x.id === recipe.value) || {};
+    const missing = (r.slots || []).filter((sl) => sl.required && SLOT_FOLDER[sl.id]
+      && !slots.querySelector(`[data-slot="${sl.id}"]`).value);
+    $('csSave').disabled = !name.value.trim() || missing.length > 0;
+  };
+  recipe.addEventListener('change', fill);
+  kind.addEventListener('change', fill);
+  name.addEventListener('input', check);
+  if (!catalog.files.length) showErr('csErr', `No model files yet. Put them in ${ui.dirs.models}, in the folder for each kind of file.`);
+  fill();
+  name.focus();
+}
+
+$('newSet').addEventListener('click', openCustom);
+$('csSave').addEventListener('click', async () => {
+  const slots = {};
+  $('csBody').querySelectorAll('[data-slot]').forEach((s) => { if (s.value) slots[s.dataset.slot] = s.value; });
+  const val = (id) => ($(id) ? $(id).value : '');
+  const body = {
+    name: $('csName').value.trim(), kind: $('csKind').value, recipe: $('csRecipe').value, slots,
+    loras: $('csLora').value ? [{ path: $('csLora').value, multiplier: +$('csLoraMul').value || 1 }] : [],
+    defaults: { steps: val('csSteps'), cfg: val('csCfg'), width: val('csW'), height: val('csH'),
+      frames: val('csFrames'), fps: val('csFps') },
+    needs_image: $('csNeeds').checked,
+  };
+  try {
+    const s = await api('/api/create/sets', body);
+    ui.chosen[s.kind] = s.id;
+    ui.kind = s.kind;
+    localStorage.setItem('create-sets', JSON.stringify(ui.chosen));
+    localStorage.setItem('create-kind', ui.kind);
+    $('setVeil').hidden = true;
+    await load();
+  } catch (e) { showErr('csErr', e.message); }
+});
+
+// ---- start ------------------------------------------------------------------------------------------
+
+load().then(loadGallery).catch((e) => showErr('genErr', e.message));

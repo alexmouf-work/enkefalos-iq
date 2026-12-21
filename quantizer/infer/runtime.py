@@ -17,7 +17,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from .. import tools
+from .. import gpu, tools
 
 log = logging.getLogger("quantizer.runtime")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -76,6 +76,7 @@ class Runtime:
         with self.lock:
             same = self.model == model and self.ctx_setting == ctx and self.proc and self.proc.poll() is None
             if not same:
+                gpu.claim("infer")
                 self._start(model, settings)
         while True:
             if self.ready_event.wait(0.25):

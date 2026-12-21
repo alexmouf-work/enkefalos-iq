@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create · Enkefalos IQ</title>
+<link rel="icon" href="/logo-64.png" sizes="64x64">
+<link rel="icon" href="/logo-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/logo-256.png">
+<link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/create.css">
+<link rel="stylesheet" href="/triangles.css">
+<script src="/theme.js"></script>
+<script src="/titlebar.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo-128.png" alt="" width="28" height="28"><span>Enkefalos IQ</span></a>
+    <div class="top-r">
+      <button class="zb zib" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      </button>
+      <button class="zb zib" id="settingsBtn" type="button" aria-label="Settings" title="Settings">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="sheet">
+    <div class="cr">
+      <!-- left: what to make -->
+      <section class="cr-l">
+        <div class="cr-h">
+          <h1>Create</h1>
+          <div class="zseg" id="kindSeg" role="tablist" aria-label="What to make">
+            <button class="zsegb on" type="button" data-kind="image" role="tab" aria-selected="true">Image</button>
+            <button class="zsegb" type="button" data-kind="video" role="tab" aria-selected="false">Video</button>
+          </div>
+        </div>
+
+        <div class="notice zcard" id="engineNotice" hidden>
+          <div class="notice-t"><b>stable-diffusion.cpp not found</b><span class="zq">The app installs it. From the source, set its programs folder.</span></div>
+          <button class="zb" type="button" data-open-settings>Settings</button>
+        </div>
+
+        <div class="zsec">
+          <div class="sec-h"><h2>Model</h2>
+            <span class="sec-tools"><button class="zb small" type="button" id="openModels">Models folder</button>
+            <button class="zb small" type="button" id="newSet">Custom set…</button></span></div>
+          <div class="zcard" id="setList" role="radiogroup" aria-label="Model set"></div>
+          <div class="zcard pad dl" id="dlBox" hidden>
+            <div class="dl-t"><b id="dlTitle">Downloading</b><span class="zq" id="dlText"></span></div>
+            <div class="bar live" id="dlBar"><i></i></div>
+            <div class="dl-f"><span class="zq small" id="dlFile"></span><button class="zb small" type="button" id="dlCancel">Cancel</button></div>
+          </div>
+        </div>
+
+        <div class="zsec">
+          <h2>Prompt</h2>
+          <div class="zcard pad">
+            <textarea class="zin prompt" id="prompt" rows="5" spellcheck="true" placeholder="Describe the picture"></textarea>
+            <div class="start" id="startBox" hidden>
+              <div class="start-img" id="startDrop" tabindex="0" role="button" aria-label="Start image: choose or drop a picture">
+                <img id="startImg" alt="" hidden>
+                <span class="zq" id="startHint">Start image: drop a picture here, or choose one</span>
+              </div>
+              <div class="start-b">
+                <button class="zb small" type="button" id="startPick">Choose…</button>
+                <button class="zb small" type="button" id="startClear" hidden>Remove</button>
+              </div>
+              <input type="file" id="startFile" accept="image/png,image/jpeg,image/webp" hidden>
+            </div>
+            <details class="neg">
+              <summary>Negative prompt</summary>
+              <textarea class="zin" id="negative" rows="2" spellcheck="false" placeholder="What to leave out (used when CFG is above 1)"></textarea>
+            </details>
+          </div>
+        </div>
+
+        <div class="zsec">
+          <h2>Settings</h2>
+          <div class="zcard pad grid">
+            <label class="f"><span>Size</span><select class="zin" id="size"></select></label>
+            <label class="f"><span>Steps</span><input class="zin num" id="steps" type="number" min="1" max="150" step="1"></label>
+            <label class="f"><span>CFG</span><input class="zin num" id="cfg" type="number" min="0" max="30" step="0.5"></label>
+            <label class="f"><span>Seed</span><span class="field-row"><input class="zin num" id="seed" type="number" min="-1" step="1" placeholder="Random">
+              <button class="zb small" type="button" id="seedRand" title="A new random seed each time">Random</button></span></label>
+            <label class="f vid"><span>Length</span><select class="zin" id="frames"></select></label>
+            <label class="f vid"><span>Frames per second</span><input class="zin num" id="fps" type="number" min="1" max="60" step="1"></label>
+          </div>
+        </div>
+
+        <div class="go-row cr-go">
+          <p class="err" id="genErr" role="alert" hidden></p>
+          <button class="zb" type="button" id="cancelBtn" hidden>Cancel</button>
+          <button class="zb zbig zgo" type="button" id="goBtn">Generate</button>
+        </div>
+      </section>
+
+      <!-- right: the result and earlier ones -->
+      <section class="cr-r">
+        <div class="zcard view" id="view">
+          <div class="view-media" id="viewMedia">
+            <p class="zq view-empty" id="viewEmpty">Your picture or video shows here.</p>
+          </div>
+          <div class="view-run" id="viewRun" hidden>
+            <div class="run-line"><b id="runStage">Starting</b><span class="zq" id="runText"></span></div>
+            <div class="bar live" id="runBar"><i></i></div>
+          </div>
+          <div class="view-info" id="viewInfo" hidden>
+            <p class="view-prompt" id="viewPrompt"></p>
+            <p class="zq small" id="viewMeta"></p>
+            <div class="view-acts" id="viewActs"></div>
+          </div>
+        </div>
+        <div class="zsec">
+          <div class="sec-h"><h2>Gallery</h2><button class="zb small" type="button" id="openOut">Open folder</button></div>
+          <div class="gal" id="gallery"></div>
+          <p class="zq small" id="galEmpty" hidden>Nothing yet.</p>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- settings -->
+<div class="veil" id="veil" hidden>
+  <div class="dialog zcard" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="dialog-h"><h2 id="setTitle">Settings</h2>
+      <button class="zb zib" type="button" data-close aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="set">
+      <label class="set-l" for="sCreateDir">Image and video models folder</label>
+      <div class="field-row"><input class="zin" id="sCreateDir" type="text" spellcheck="false">
+        <button class="zb" type="button" data-pick-into="sCreateDir">Folder…</button></div>
+      <span class="zq small">Files go in its folders: diffusion_models, text_encoders, vae, clip_vision, loras, checkpoints.</span>
+      <label class="set-l" for="sCreateOut">Save pictures and videos in</label>
+      <div class="field-row"><input class="zin" id="sCreateOut" type="text" spellcheck="false">
+        <button class="zb" type="button" data-pick-into="sCreateOut">Folder…</button></div>
+      <label class="set-l" for="sSdArgs">More sd-server options</label>
+      <input class="zin" id="sSdArgs" type="text" spellcheck="false" placeholder="e.g. --offload-to-cpu --max-vram cuda0=10">
+      <label class="set-l" for="sSdBin">stable-diffusion.cpp programs folder</label>
+      <div class="field-row"><input class="zin" id="sSdBin" type="text" spellcheck="false" placeholder="Folder with sd-server (the app's own when empty)">
+        <button class="zb" type="button" data-pick-into="sSdBin">Folder…</button></div>
+      <p class="status" id="sSdStatus"></p>
+    </div>
+    <div class="dialog-f"><button class="zb zgo" type="button" id="saveSettings">Save</button></div>
+  </div>
+</div>
+
+<!-- custom set -->
+<div class="veil" id="setVeil" hidden>
+  <div class="dialog zcard" role="dialog" aria-modal="true" aria-labelledby="csTitle">
+    <div class="dialog-h"><h2 id="csTitle">Custom model set</h2>
+      <button class="zb zib" type="button" data-close aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <p class="zq small">Use model files already in the image and video models folder. Put each file in the folder for its kind, then choose them here.</p>
+    <div class="set" id="csBody">
+      <p class="zq" id="csLoading">Reading the models folder…</p>
+    </div>
+    <p class="err" id="csErr" role="alert" hidden></p>
+    <div class="dialog-f"><button class="zb zgo" type="button" id="csSave" disabled>Save</button></div>
+  </div>
+</div>
+
+<script src="/triangles.js"></script>
+<script src="/update.js"></script>
+<script src="/common.js"></script>
+<script src="/create.js"></script>
+</body>
+</html>

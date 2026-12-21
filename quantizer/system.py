@@ -106,6 +106,8 @@ SETTING_KEYS = (
     # Infer: what the model may use
     "memory_on", "chats_on", "web_on", "mcp_on", "mcp_ask", "mcp_servers", "preferences", "system_prompt", "tools_on",
     "search_provider", "brave_key", "searxng_url",
+    # Create: image and video
+    "sd_bin", "sd_args", "create_dir", "create_out",
 )
 LONG_KEYS = {"mcp_servers": 20000, "preferences": 8000, "system_prompt": 20000}
 SECRET_KEYS = ("brave_key", "hf_token")

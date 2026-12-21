@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from . import __version__, bundle, convsetup, finder, jobs, modelinfo, presets, system, tools, updater
 from .infer import api as infer_api
+from .create import api as create_api
 
 WEB = bundle.ROOT / "web"
 mimetypes.add_type("font/woff2", ".woff2")
@@ -34,7 +35,7 @@ SECURITY_HEADERS = {
 MAX_REMEMBERED = 16
 
 
-PAGES = {"/": "home.html", "/quantize": "quantize.html", "/chat": "chat.html"}
+PAGES = {"/": "home.html", "/quantize": "quantize.html", "/chat": "chat.html", "/create": "create.html"}
 INFER_PREFIXES = ("/api/infer/", "/api/chats", "/api/projects", "/api/memory", "/api/repos", "/api/search")
 
 
@@ -42,6 +43,7 @@ class State:
     def __init__(self, demo: bool = False) -> None:
         self.demo = demo
         self.infer = infer_api.InferApp()
+        self.create = create_api.CreateApp()
         self.job: jobs.Job | None = None
         self.lock = threading.Lock()
         self.last_info: dict[str, modelinfo.ModelInfo] = {}
@@ -80,9 +82,9 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, message: str, code: int = 400) -> None:
         self._json({"error": message}, code)
 
-    def _body(self) -> dict:
+    def _body(self, limit: int = 1_000_000) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 1_000_000:
+        if n > limit:
             return {}
         try:
             data = json.loads(self.rfile.read(n) or b"{}")
@@ -103,6 +105,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith(INFER_PREFIXES):
             try:
                 return infer_api.handle_get(self.state.infer, self, path, url.query)
+            except Exception:
+                log.exception("GET %s failed", path)
+                return self._error(f"Something went wrong. Details: {system.LOG_FILE}", 500)
+        if path.startswith(create_api.PREFIX):
+            try:
+                return create_api.handle_get(self.state.create, self, path, url.query)
             except Exception:
                 log.exception("GET %s failed", path)
                 return self._error(f"Something went wrong. Details: {system.LOG_FILE}", 500)
@@ -158,10 +166,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or self.headers.get("X-Quantizer") != "1":
             return self._error("Forbidden", 403)
         path = urlparse(self.path).path
-        body = self._body()
+        # a start image for a video comes with the request
+        body = self._body(48_000_000 if path == "/api/create/generate" else 1_000_000)
         try:
             if path.startswith(INFER_PREFIXES):
                 return infer_api.handle_post(self.state.infer, self, path, body)
+            if path.startswith(create_api.PREFIX):
+                return create_api.handle_post(self.state.create, self, path, body)
             if path == "/api/inspect":
                 return self._inspect(body)
             if path == "/api/hf/token":

@@ -1,11 +1,12 @@
 # Enkefalos IQ
 
-Enkefalos IQ (Inference Quantizer) runs language models on your own computer. It does two things:
+Enkefalos IQ (Inference Quantizer) runs AI models on your own computer. It does three things:
 
 - **Infer:** chat and code with a model. The model can work in a workspace by itself: it reads files, edits them and runs commands. It has memory, projects, web access and compaction.
 - **Quantize:** make a model smaller. The app shows each step, the time so far and the time left.
+- **Create:** make images, and make videos from images.
 
-The app uses [llama.cpp](https://github.com/ggml-org/llama.cpp) to do the work. Nothing leaves your computer, except the web pages and searches that the model asks for.
+The app uses [llama.cpp](https://github.com/ggml-org/llama.cpp) for language models and [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) for images and videos. Nothing leaves your computer, except the web pages and searches that the model asks for and the models that you download.
 
 ## Install on Windows
 
@@ -14,7 +15,7 @@ The app uses [llama.cpp](https://github.com/ggml-org/llama.cpp) to do the work. 
 3. Follow the installer. It installs for you only and needs no administrator rights.
 4. Open **Enkefalos IQ** from the Start menu. It opens in its own window.
 
-The installer includes llama.cpp (the build for NVIDIA cards; without an NVIDIA card, the computer's processor does the work). Infer works at once: open Settings and set your models folder.
+The installer includes llama.cpp and stable-diffusion.cpp (the builds for NVIDIA cards; without an NVIDIA card, the computer's processor does the work). Infer works at once: open Settings and set your models folder. Create works when you download a model set on its page.
 
 Quantize works at once on GGUF files. To convert Hugging Face models, open Settings on the Quantize page and click **Set up converter**. This needs Python 3.10 or later from python.org, and downloads about 1 GB.
 
@@ -217,17 +218,65 @@ What a pause keeps:
 
 **Conversion on a hard disk.** The app runs llama.cpp's converter through `converter/fast_convert.py`. It reads each weight in one large read, and on a hard disk it reads and writes in turns. The output is the same, byte for byte. On one hard disk, a conversion takes at least the time to read and write the whole model once. See [docs/converter-speed.md](docs/converter-speed.md).
 
+## Create
+
+The Create page makes images, and videos that start from an image. Choose **Image** or **Video** at the top.
+
+1. **Model:** choose a model set. A set is all the files that one model needs: the diffusion model, the text encoder, the VAE, and sometimes a LoRA. If files are missing, click **Download**. The app gets them from Hugging Face and puts them in the image and video models folder.
+2. **Prompt:** describe the picture, or what happens in the video. For a video, add a start image: drop a picture on the box, or click **Choose…**.
+3. **Settings:** the size, the steps, the CFG and the seed. Each set fills in its own values. Leave the seed empty for a new picture each time.
+4. Click **Make image** or **Make video**. Ctrl+Enter in the prompt does the same.
+
+The app shows each stage, the step, and a rough preview while the model draws. **Cancel** stops it at the next step.
+
+Each result goes to the gallery and to its folder (`Pictures\Enkefalos IQ` on Windows), with a `.json` file beside it that keeps the prompt and the settings. Under a result:
+
+- **Animate:** use this image as the start image of a video.
+- **Use settings:** put this result's prompt, size, steps, CFG and seed back in the form.
+- **Copy prompt**, and **Delete** (click twice).
+
+**Built-in model sets.**
+
+| Set | Makes | Download | Notes |
+|---|---|---|---|
+| Qwen-Image 2.1 Uncensored · Fast | Images | 12.6 GB | 8 steps with ChatR Labs' Turbo LoRA |
+| Qwen-Image 2.1 Uncensored · Best quality | Images | the same files | 35 steps at CFG 5, about 8 times slower |
+| Wan 2.2 Rapid NSFW · Image to video | Videos | 18.4 GB | 4 steps, from a start image |
+
+- The image sets use [ChatR Labs' uncensored Qwen-Image 2.1](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized) (Q6_K) and [AtomicChat's abliterated text encoder](https://huggingface.co/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF) (AD-Q4_K).
+- The video set uses [Phr00t's WAN 2.2 Rapid all-in-one](https://huggingface.co/Phr00t/WAN2.2-14B-Rapid-AllInOne), NSFW merge v10, as a [GGUF copy](https://huggingface.co/desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10) (Q4_K_M). It adds the UMT5 text encoder, CLIP vision and the Wan 2.1 VAE.
+
+These models are uncensored. Do not make sexual images of minors, or intimate images of real people without their consent. In the UK, both are crimes.
+
+**Custom model sets.** Click **Custom set…** to use other model files that stable-diffusion.cpp supports. First put each file in its folder in the image and video models folder. **Models folder** opens it.
+
+| Folder | Files |
+|---|---|
+| `diffusion_models` | Diffusion models (the "UNet" or "DiT") |
+| `text_encoders` | Text encoders: T5, UMT5, CLIP-L, CLIP-G, Qwen and others |
+| `vae` | VAEs and tiny VAEs |
+| `clip_vision` | CLIP vision models (for Wan 2.1 image to video) |
+| `loras` | LoRAs |
+| `checkpoints` | All-in-one checkpoints (SD 1.x, SDXL) |
+
+Then give the set a name, and choose the model family (the recipe) and the file for each part. See [stable-diffusion.cpp's model guides](https://github.com/leejet/stable-diffusion.cpp/tree/master/docs/models) for the files each family needs.
+
+**One model on the graphics card.** A graphics card with 12 GB holds one large model. When you make an image or a video, the app unloads Infer's chat model. When you chat again, the app stops the image engine. Each one loads again when you use it.
+
+**Settings** (the ⋯ button on the Create page): the image and video models folder, the folder for results, and more options for sd-server, for example `--offload-to-cpu`.
+
 ## Files the app makes
 
 - Settings, chats, memory and the log file: `~/.enkefalos-iq` (on Windows, `C:\Users\<you>\.enkefalos-iq`). Set `QUANTIZER_HOME` to use another folder.
 - Cloned repositories: `~/.enkefalos-iq/repos`.
 - Quantize working files: a folder `.enkefalos-work-<model>-<id>` in the output folder. The app deletes it at the end, unless you turn on "Keep working files". A stopped or paused job keeps it, so the job can carry on.
 - The paused job: `paused.json` in the settings folder.
+- Create: model sets that you make, in `create/sets.json` in the settings folder. Image and video models go in the folder `image-video-models`, beside the models folder. Results go in `Pictures\Enkefalos IQ`.
 
 ## Security
 
 - The app listens only on `127.0.0.1`. It refuses requests that name another host, and changes that do not come from its own page. The page loads nothing from other sites.
-- llama-server listens on `127.0.0.1` with a new key each time. Only the app can use it.
+- llama-server and sd-server listen on `127.0.0.1` with a new key each time. Only the app can use them.
 - File tools stay inside a workspace unless you approve a path outside it.
 - Web tools cannot reach your own computer or your local network.
 - Text from web pages, files and tool output goes to the model as data, not as your instructions. But text that a model reads can still mislead it. Keep commands set to ask in workspaces that you do not trust.
@@ -241,8 +290,8 @@ The folder `site/` is the website, `iq.enkefalos.co.uk`: the logo, the name and 
 GitHub Actions builds the installer on Windows when you start it: **Actions → Windows app → Run workflow** (`.github/workflows/windows-app.yml`). Pushes do not start it.
 
 1. PyInstaller makes the app folder (`packaging/enkefalos-iq.spec`): `Enkefalos IQ.exe` and the helper `eiq-python.exe`.
-2. `packaging/fetch_llama.py` puts the newest llama.cpp Windows CUDA 12 build and its converter in the folder.
-3. `packaging/smoke.py` checks the app, and loads a tiny model in llama-server.
+2. `packaging/fetch_llama.py` puts the newest llama.cpp Windows CUDA 12 build and its converter in the folder. `packaging/fetch_sd.py` puts in the tested stable-diffusion.cpp Windows CUDA 12 build (the `sd_tag` input changes the release).
+3. `packaging/smoke.py` checks the app, loads a tiny model in llama-server, and starts sd-server.
 4. Inno Setup makes `Enkefalos-IQ-Setup.exe` (`packaging/installer.iss`). Its pictures come from `packaging/make_installer_art.py`.
 5. The installer is installed, checked and removed again.
 

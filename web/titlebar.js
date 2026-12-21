@@ -184,6 +184,7 @@
       item('Home', '', () => go('/')),
       item('Infer', '', () => go('/chat')),
       item('Quantize', '', () => go('/quantize')),
+      item('Create', '', () => go('/create')),
       sep(),
       item('Reload', 'Ctrl+R', () => location.reload()),
       item('Zoom in', 'Ctrl+=', () => stepZoom(1)),

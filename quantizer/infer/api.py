@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from .. import store as storemod
-from .. import system, tools
+from .. import gpu, system, tools
 from .. import workspace as ws
 from . import hub
 from . import mcp as mcpmod
@@ -32,6 +32,7 @@ class InferApp:
     def __init__(self) -> None:
         self.store = storemod.Store(system.SETTINGS_DIR / "quantizer.db")
         self.runtime = Runtime()
+        gpu.register("infer", self.runtime.stop)
         self.mcp = mcpmod.MCP()
         self.turns: dict[str, Turn] = {}
         self.clones: dict[str, ws.Clone] = {}

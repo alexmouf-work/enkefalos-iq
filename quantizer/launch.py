@@ -32,3 +32,4 @@ def stop(httpd, say=print) -> None:
         job.pause()
         job.wait(timeout=15)
     state.infer.shutdown()
+    state.create.stop()
