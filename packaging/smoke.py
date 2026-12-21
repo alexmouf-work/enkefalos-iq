@@ -36,12 +36,22 @@ def call(base: str, path: str, body: dict | None = None, timeout: float = 10) ->
     return json.loads(text) if r.headers.get_content_type() == "application/json" else text
 
 
+def call_error(base: str, path: str) -> str:
+    """The error text of a request that should fail."""
+    try:
+        call(base, path, timeout=60)
+    except SystemExit as e:
+        return str(e)
+    return "no error"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("app", type=Path)
     ap.add_argument("--model")
     ap.add_argument("--expect-llama", action="store_true")
     ap.add_argument("--expect-sd", action="store_true")
+    ap.add_argument("--sd-cpu", type=Path, help="a CPU build of stable-diffusion.cpp, for a computer with no NVIDIA driver")
     ap.add_argument("--port", type=int, default=8931)
     a = ap.parse_args()
     exe = a.app / f"Enkefalos IQ{EXE}"
@@ -103,14 +113,22 @@ def main() -> int:
             found = (cs.get("engine") or {}).get("found") if isinstance(cs, dict) else None
             check("sd-server found in the app folder", bool(found) and
                   Path(found).resolve().is_relative_to(a.app.resolve()), str(found))
-            v = subprocess.run([str(found or "sd-server"), "--list-devices"], capture_output=True, text=True, timeout=120)
-            print(f"sd-server --list-devices: exit {v.returncode}", *(v.stdout + v.stderr).strip().splitlines()[-12:],
-                  sep="\n  ", flush=True)
+            nvcuda = Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvcuda.dll").is_file()
+            print("NVIDIA driver on this computer:", nvcuda, flush=True)
+            if sys.platform == "win32" and not nvcuda:
+                check("the page says when the NVIDIA driver is missing", cs["engine"].get("no_nvidia") is True)
+                err = call_error(base, "/api/create/catalog")
+                check("the engine explains the missing NVIDIA driver", "NVIDIA" in err, err[:300])
+                check("--sd-cpu given for a computer with no NVIDIA driver", bool(a.sd_cpu))
+                if a.sd_cpu:
+                    call(base, "/api/settings", {"sd_bin": str((a.sd_cpu / "stable-diffusion.cpp" / "bin").resolve())})
             cat = call(base, "/api/create/catalog", timeout=180)
             recipes = {r.get("id") for r in cat.get("recipes", [])} if isinstance(cat, dict) else set()
             check("sd-server runs and lists the recipes the built-in sets use",
                   {"qwen-image-21", "wan21-i2v"} <= recipes, json.dumps(cat)[:400])
             call(base, "/api/create/engine/stop", {})
+            if a.sd_cpu:
+                call(base, "/api/settings", {"sd_bin": ""})
         if a.model:
             call(base, "/api/infer/load", {"model": str(Path(a.model).resolve())})
             rt = {}

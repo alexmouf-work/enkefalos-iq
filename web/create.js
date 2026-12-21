@@ -52,6 +52,7 @@ async function load() {
   ui.settings = st.settings;
   ui.dirs = { models: st.model_dir, out: st.out_dir };
   $('engineNotice').hidden = !!st.engine.found;
+  $('nvidiaNotice').hidden = !st.engine.no_nvidia;
   renderKind();
   renderSets();
   renderDownload();

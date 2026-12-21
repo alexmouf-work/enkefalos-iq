@@ -167,6 +167,19 @@ class FetchLlamaTest(unittest.TestCase):
             fetch_llama.pick_assets([{"name": "llama-b1-bin-win-cpu-x64.zip"}])
 
 
+class FetchSdTest(unittest.TestCase):
+    NAMES = ["sd-master-b76a6c3-bin-win-cuda12-x64.zip", "cudart-sd-bin-win-cu12-x64.zip",
+             "sd-master-b76a6c3-bin-win-cpu-x64.zip", "sd-master-b76a6c3-bin-win-vulkan-x64.zip"]
+
+    def test_picks_the_cuda_build_with_its_runtime_or_the_cpu_build(self):
+        import fetch_sd
+        assets = [{"name": n} for n in self.NAMES]
+        self.assertEqual([a["name"] for a in fetch_sd.pick_assets(assets)], self.NAMES[:2])
+        self.assertEqual([a["name"] for a in fetch_sd.pick_assets(assets, "cpu")], [self.NAMES[2]])
+        with self.assertRaises(SystemExit):
+            fetch_sd.pick_assets(assets[:1])
+
+
 if __name__ == "__main__":
     unittest.main()
 

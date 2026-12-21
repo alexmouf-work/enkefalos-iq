@@ -68,7 +68,10 @@ jobs:
       - name: Put stable-diffusion.cpp in the app folder
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python packaging/fetch_sd.py "dist/Enkefalos IQ" --tag "${{ inputs.sd_tag }}"
+        run: |
+          python packaging/fetch_sd.py "dist/Enkefalos IQ" --tag "${{ inputs.sd_tag }}" --vc-runtime
+          # the CUDA build needs the NVIDIA driver, which this machine lacks: the checks run the same release's CPU build
+          python packaging/fetch_sd.py sd-cpu-check --tag "${{ inputs.sd_tag }}" --build cpu
 
       - name: Get a tiny test model
         continue-on-error: true
@@ -80,7 +83,7 @@ jobs:
         run: |
           $model = @()
           if (Test-Path test-model/tiny.gguf) { $model = @("--model", "test-model/tiny.gguf") }
-          python packaging/smoke.py "dist/Enkefalos IQ" --expect-llama --expect-sd @model
+          python packaging/smoke.py "dist/Enkefalos IQ" --expect-llama --expect-sd --sd-cpu sd-cpu-check @model
 
       - name: Install Inno Setup (6.7 or later)
         # ISCC.exe carries no version number; Chocolatey reports it, and the compile fails on older versions,
@@ -126,7 +129,7 @@ jobs:
           if (-not (Test-Path "$app\Enkefalos IQ.exe")) { throw "not installed in $app" }
           $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Enkefalos IQ.lnk"
           if (-not (Test-Path $lnk)) { throw "no Start menu shortcut" }
-          python packaging/smoke.py "$app" --expect-llama --expect-sd --port 8941
+          python packaging/smoke.py "$app" --expect-llama --expect-sd --sd-cpu sd-cpu-check --port 8941
           if ($LASTEXITCODE -ne 0) { throw "installed app failed its checks" }
           # the updater finds the newest published version (GitHub's /releases/latest redirect)
           python -c "from quantizer import updater; v = updater.latest_version(); assert v, 'no version found'; print('newest published:', v)"

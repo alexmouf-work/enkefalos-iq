@@ -28,6 +28,11 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 EXE = ".exe" if sys.platform == "win32" else ""
 PROGRAM = "sd-server"
 START_WAIT = 120
+DLL_NOT_FOUND = 0xC0000135     # Windows exit code: a DLL the program links to is missing
+NO_NVIDIA = ("This engine is the CUDA build: it needs an NVIDIA graphics card and its driver, and nvcuda.dll was not "
+             "found. Install the NVIDIA driver, or set the folder of a CPU build of stable-diffusion.cpp in Settings.")
+NO_DLL = ("sd-server could not start: a DLL it needs is missing. Reinstall the app, or install the Microsoft Visual C++ "
+          "Redistributable (x64).")
 
 
 class EngineError(Exception):
@@ -54,6 +59,28 @@ def find(settings: dict) -> Path | None:
         if p.is_file():
             return p
     return None
+
+
+def needs_nvidia(prog: Path) -> bool:
+    """The CUDA build links to the NVIDIA driver (nvcuda.dll); it ships with the CUDA runtime beside it."""
+    return any(prog.parent.glob("cudart64_*.dll"))
+
+
+def nvidia_driver() -> bool | None:
+    """Whether the NVIDIA driver is installed; None when this is not Windows."""
+    if sys.platform != "win32":
+        return None
+    return (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvcuda.dll").is_file()
+
+
+def missing_driver(prog: Path | None) -> bool:
+    return bool(prog) and needs_nvidia(prog) and nvidia_driver() is False
+
+
+def stop_reason(prog: Path, code: int | None, tail: list[str]) -> str:
+    if code is not None and code & 0xFFFFFFFF == DLL_NOT_FOUND:
+        return NO_NVIDIA if missing_driver(prog) else NO_DLL
+    return "sd-server stopped: " + (" | ".join(tail) or f"exit code {code}")
 
 
 def free_port() -> int:
@@ -86,6 +113,8 @@ class Engine:
         prog = find(settings)
         if not prog:
             raise EngineError("stable-diffusion.cpp was not found. Set its programs folder in Settings.")
+        if missing_driver(prog):
+            raise EngineError(NO_NVIDIA)
         args = str(settings.get("sd_args") or "").strip()
         with self.lock:
             same = (self.proc and self.proc.poll() is None and self.state == "ready" and self.model_dir == model_dir
@@ -98,7 +127,7 @@ class Engine:
             while True:
                 if proc.poll() is not None:
                     tail = [l for l in self.log if l.strip()][-8:]
-                    self._fail("sd-server stopped: " + (" | ".join(tail) or f"exit code {proc.returncode}"))
+                    self._fail(stop_reason(prog, proc.returncode, tail))
                     raise EngineError(self.error)
                 try:
                     code, _ = self.request("GET", "/sdcpp/v1/capabilities", timeout=3)

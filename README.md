@@ -15,7 +15,7 @@ The app uses [llama.cpp](https://github.com/ggml-org/llama.cpp) for language mod
 3. Follow the installer. It installs for you only and needs no administrator rights.
 4. Open **Enkefalos IQ** from the Start menu. It opens in its own window.
 
-The installer includes llama.cpp and stable-diffusion.cpp (the builds for NVIDIA cards; without an NVIDIA card, the computer's processor does the work). Infer works at once: open Settings and set your models folder. Create works when you download a model set on its page.
+The installer includes llama.cpp and stable-diffusion.cpp, in their builds for NVIDIA cards. Without an NVIDIA card, llama.cpp uses the processor. Create needs an NVIDIA card and its driver; on another computer, set a CPU build of stable-diffusion.cpp in Create Settings (very slow). Infer works at once: open Settings and set your models folder. Create works when you download a model set on its page.
 
 Quantize works at once on GGUF files. To convert Hugging Face models, open Settings on the Quantize page and click **Set up converter**. This needs Python 3.10 or later from python.org, and downloads about 1 GB.
 
@@ -290,7 +290,7 @@ The folder `site/` is the website, `iq.enkefalos.co.uk`: the logo, the name and 
 GitHub Actions builds the installer on Windows when you start it: **Actions → Windows app → Run workflow** (`.github/workflows/windows-app.yml`). Pushes do not start it.
 
 1. PyInstaller makes the app folder (`packaging/enkefalos-iq.spec`): `Enkefalos IQ.exe` and the helper `eiq-python.exe`.
-2. `packaging/fetch_llama.py` puts the newest llama.cpp Windows CUDA 12 build and its converter in the folder. `packaging/fetch_sd.py` puts in the tested stable-diffusion.cpp Windows CUDA 12 build (the `sd_tag` input changes the release).
+2. `packaging/fetch_llama.py` puts the newest llama.cpp Windows CUDA 12 build and its converter in the folder. `packaging/fetch_sd.py` puts in the tested stable-diffusion.cpp Windows CUDA 12 build and its Visual C++ runtime. The `sd_tag` input changes the release. The build machine has no NVIDIA card, so its checks run the CPU build of the same release.
 3. `packaging/smoke.py` checks the app, loads a tiny model in llama-server, and starts sd-server.
 4. Inno Setup makes `Enkefalos-IQ-Setup.exe` (`packaging/installer.iss`). Its pictures come from `packaging/make_installer_art.py`.
 5. The installer is installed, checked and removed again.

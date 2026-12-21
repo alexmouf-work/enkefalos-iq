@@ -84,6 +84,29 @@ class Sets(unittest.TestCase):
             sets.clean_custom({"name": "x", "kind": "sound", "recipe": "r", "slots": {"vae": "vae/x"}})
 
 
+class Driver(unittest.TestCase):
+    def test_cuda_build_without_the_nvidia_driver(self):
+        from unittest import mock
+        from quantizer.create import engine
+        with tempfile.TemporaryDirectory() as d:
+            cuda, cpu = Path(d, "cuda"), Path(d, "cpu")
+            exe = f"sd-server{engine.EXE}"
+            for f in (cuda / exe, cuda / "cudart64_12.dll", cpu / exe):
+                f.parent.mkdir(exist_ok=True)
+                f.write_bytes(b"")
+            with mock.patch.object(engine, "nvidia_driver", return_value=False):
+                self.assertTrue(engine.missing_driver(cuda / exe))
+                self.assertFalse(engine.missing_driver(cpu / exe))
+                self.assertEqual(engine.stop_reason(cuda / exe, 3221225781, []), engine.NO_NVIDIA)
+                self.assertEqual(engine.stop_reason(cpu / exe, -1073741515, []), engine.NO_DLL)
+                with self.assertRaisesRegex(engine.EngineError, "NVIDIA"):
+                    engine.Engine().ensure({"sd_bin": str(cuda)}, d)
+            with mock.patch.object(engine, "nvidia_driver", return_value=True):
+                self.assertFalse(engine.missing_driver(cuda / exe))
+                self.assertEqual(engine.stop_reason(cuda / exe, 3221225781, []), engine.NO_DLL)
+            self.assertIn("exit code 1", engine.stop_reason(cpu / exe, 1, []))
+
+
 class Requests(unittest.TestCase):
     def test_image_request(self):
         ep, body, keep = work.build_request(sets.get("qwen-image-fast"),

@@ -51,7 +51,8 @@ class CreateApp:
         root = self.model_dir(st)
         prog = enginemod.find(st)
         return {
-            "engine": dict(self.engine.snapshot(), found=str(prog) if prog else None),
+            "engine": dict(self.engine.snapshot(), found=str(prog) if prog else None,
+                           no_nvidia=enginemod.missing_driver(prog)),
             "sets": [sets.status(s, root) for s in sets.all_sets()],
             "download": self.fetch.snapshot(),
             "gen": self.gen.snapshot(with_preview=False),
