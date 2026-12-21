@@ -89,6 +89,33 @@ class Choices(unittest.TestCase):
             self.assertFalse(hub._complete(dl.folder, dl.files[0], 6))
 
 
+    def test_progress_counts_part_files_with_either_name(self):
+        name = "Qwen3.8-27B-Uncensored-Heretic-v3-UD-IQ3_XXS.gguf"
+        etag = "6b87954f6d3ad5187cee1c134703ff39ba093cb65f6883c0643814dce570ee14"
+        # The name huggingface_hub 2.7 gave this file's part on a real download
+        self.assertEqual(hub.part_prefixes(name)[1], "-P7Pp5Ue-QIjiBgfjId766svLaE=.")
+        with tempfile.TemporaryDirectory() as d:
+            dl = hub.Download()
+            dl.folder, dl.files = Path(d), [name]
+            cache = dl.folder / ".cache" / "huggingface" / "download"
+            cache.mkdir(parents=True)
+            (cache / f"-P7Pp5Ue-QIjiBgfjId766svLaE=.{etag}.0f9ff4b6.incomplete").write_bytes(b"x" * 7)
+            (cache / f"{name}.lock").write_bytes(b"")
+            (cache / f"other.gguf.{etag}.incomplete").write_bytes(b"x" * 100)   # another file: not counted
+            self.assertEqual(dl._bytes_now(), 7)
+            (cache / f"{name}.{etag}.incomplete").write_bytes(b"x" * 3)        # the older name
+            self.assertEqual(dl._bytes_now(), 10)
+
+    def test_part_file_names_match_the_library(self):
+        try:
+            from huggingface_hub._local_folder import get_local_download_paths
+        except ImportError:
+            self.skipTest("huggingface_hub is not here")
+        with tempfile.TemporaryDirectory() as d:
+            for f in ["M.gguf", "UD-Q4_K_XL/M-00001-of-00002.gguf"]:
+                got = get_local_download_paths(Path(d), f).incomplete_path("e").name
+                self.assertTrue(any(got.startswith(p) for p in hub.part_prefixes(Path(f).name)), got)
+
 @unittest.skipUnless(os.environ.get("EIQ_NET") == "1", "set EIQ_NET=1 to download from Hugging Face")
 class RealDownload(unittest.TestCase):
     def run_download(self, repo, key, folder):

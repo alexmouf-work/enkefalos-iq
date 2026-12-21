@@ -130,7 +130,7 @@ function fmtBytes(n) {
   if (n >= 1e12) return `${(n / 1e12).toFixed(2)} TB`;
   if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 1)} GB`;
   if (n >= 1e6) return `${(n / 1e6).toFixed(0)} MB`;
-  return `${Math.max(1, Math.round(n / 1e3))} KB`;
+  return n > 0 ? `${Math.max(1, Math.round(n / 1e3))} KB` : '0 KB';
 }
 function fmtParams(n) {
   if (!n) return '';

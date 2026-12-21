@@ -6,6 +6,8 @@ the finished files in <models folder>/<repository name>/, where the model list f
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import re
 import shutil
@@ -327,10 +329,11 @@ class Download:
                 if p.is_file():
                     size += p.stat().st_size
                     break
+        prefixes = {p for n in names for p in part_prefixes(n)}
         cache = self.folder / ".cache" / "huggingface" / "download"
         for dp, _, fs in os.walk(cache):
             for f in fs:
-                if f.endswith(".incomplete") and any(f.startswith(n) or f.startswith(n + ".") for n in names):
+                if f.endswith(".incomplete") and any(f.startswith(p) for p in prefixes):
                     try:
                         size += os.path.getsize(os.path.join(dp, f))
                     except OSError:
@@ -410,6 +413,16 @@ class Download:
         # The download notes are only for resuming a part file. A finished download does not need them.
         shutil.rmtree(self.folder / ".cache", ignore_errors=True)
         return sorted(moved)[0]
+
+
+def part_prefixes(name: str) -> tuple[str, str]:
+    """How huggingface_hub starts the name of a part file for `name` in a local folder.
+
+    Old versions: "<name>.<etag>.incomplete". Since 1.x: "<sha1 of '<name>.metadata', base64>.<etag>.incomplete",
+    which keeps Windows paths short. Both are counted, so progress works with either version.
+    """
+    short = base64.urlsafe_b64encode(hashlib.sha1(f"{name}.metadata".encode()).digest()).decode()
+    return name + ".", short + "."
 
 
 def _complete(folder: Path, name: str, size: int | None) -> bool:
