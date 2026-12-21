@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -27,8 +28,11 @@ def call(base: str, path: str, body: dict | None = None, timeout: float = 10) ->
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(base + path, data=data, method="POST" if data else "GET",
                                  headers={"X-Quantizer": "1", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        text = r.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            text = r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"FAIL {path}: HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:2000]}") from None
     return json.loads(text) if r.headers.get_content_type() == "application/json" else text
 
 
@@ -99,6 +103,9 @@ def main() -> int:
             found = (cs.get("engine") or {}).get("found") if isinstance(cs, dict) else None
             check("sd-server found in the app folder", bool(found) and
                   Path(found).resolve().is_relative_to(a.app.resolve()), str(found))
+            v = subprocess.run([str(found or "sd-server"), "--list-devices"], capture_output=True, text=True, timeout=120)
+            print(f"sd-server --list-devices: exit {v.returncode}", *(v.stdout + v.stderr).strip().splitlines()[-12:],
+                  sep="\n  ", flush=True)
             cat = call(base, "/api/create/catalog", timeout=180)
             recipes = {r.get("id") for r in cat.get("recipes", [])} if isinstance(cat, dict) else set()
             check("sd-server runs and lists the recipes the built-in sets use",

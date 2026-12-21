@@ -97,7 +97,7 @@ class Engine:
             deadline = time.monotonic() + START_WAIT
             while True:
                 if proc.poll() is not None:
-                    tail = [l for l in self.log if l.strip()][-4:]
+                    tail = [l for l in self.log if l.strip()][-8:]
                     self._fail("sd-server stopped: " + (" | ".join(tail) or f"exit code {proc.returncode}"))
                     raise EngineError(self.error)
                 try:
