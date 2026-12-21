@@ -52,6 +52,11 @@ def _image_data(v) -> str | None:
     return v
 
 
+def lora_id(fid: str) -> str:
+    """sd-server names a LoRA by its path inside loras/, not inside the models folder."""
+    return fid.removeprefix("loras/")
+
+
 def build_request(s: dict, req: dict) -> tuple[str, dict, dict]:
     """(endpoint, body for sd-server, settings to keep with the result) from the page's request."""
     d = dict(s.get("defaults") or {})
@@ -76,7 +81,7 @@ def build_request(s: dict, req: dict) -> tuple[str, dict, dict]:
         sample["flow_shift"] = d["flow_shift"]
     r = sets.resolve(s)
     body = {"prompt": prompt, "negative_prompt": negative, "width": width, "height": height, "seed": seed,
-            "sample_params": sample, "lora": [{"path": l["path"], "multiplier": l["multiplier"]} for l in r["loras"]],
+            "sample_params": sample, "lora": [{"path": lora_id(l["path"]), "multiplier": l["multiplier"]} for l in r["loras"]],
             "model": {"recipe": r["recipe"], "models": r["slots"]}, "preview": "proj", "preview_interval": 1}
     keep = {"prompt": prompt, "negative": negative, "width": width, "height": height, "steps": steps, "cfg": cfg,
             "seed": seed, "set": s["id"], "set_name": s["name"], "kind": kind}

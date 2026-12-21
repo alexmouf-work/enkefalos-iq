@@ -137,6 +137,9 @@ class H(BaseHTTPRequestHandler):
             OUT.mkdir(parents=True, exist_ok=True)
             with (OUT / "requests.jsonl").open("a") as f:
                 f.write(json.dumps({"path": p, "body": body}) + "\n")
+            for l in body.get("lora") or []:   # as sd-server: a path inside loras/
+                if not (ROOT / "loras" / str(l.get("path"))).is_file():
+                    return self._json({"error": "invalid generation parameters"}, 400)
             model = body.get("model") or {}
             for slot, fid in (model.get("models") or {}).items():
                 if not (ROOT / fid).is_file():

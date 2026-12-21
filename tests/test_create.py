@@ -94,7 +94,9 @@ class Requests(unittest.TestCase):
         self.assertEqual(body["sample_params"]["sample_steps"], 8)
         self.assertEqual(body["sample_params"]["guidance"]["txt_cfg"], 1.0)
         self.assertEqual(body["model"]["recipe"], "qwen-image-21")
-        self.assertEqual(len(body["lora"]), 1)
+        # sd-server names LoRAs by their path inside loras/
+        self.assertEqual(body["lora"], [{"path": "omni_v0.2/chatrlabs-omni-turbo-v0.2-8step-fp32.safetensors",
+                                         "multiplier": 1.0}])
         self.assertEqual(keep["seed"], 42)
 
     def test_random_seed_is_kept(self):
