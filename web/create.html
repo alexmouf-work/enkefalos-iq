@@ -101,7 +101,8 @@
         <div class="go-row cr-go">
           <p class="err" id="genErr" role="alert" hidden></p>
           <p class="zq small go-why" id="goWhy" hidden></p>
-          <button class="zb" type="button" id="cancelBtn" hidden>Cancel</button>
+          <p class="zq small go-why" id="genNote" role="status" hidden></p>
+          <button class="zb zbig" type="button" id="cancelBtn" hidden>Stop</button>
           <button class="zb zbig zgo" type="button" id="goBtn">Generate</button>
         </div>
       </section>
@@ -114,7 +115,10 @@
           </div>
           <div class="view-run" id="viewRun" hidden>
             <div class="run-line"><b id="runStage">Starting</b><span class="zq" id="runText"></span></div>
-            <div class="bar live" id="runBar"><i></i></div>
+            <p class="zq small run-detail" id="runDetail" hidden></p>
+            <p class="small run-silent" id="runSilent" role="status" hidden></p>
+            <div class="bar" id="runBar" hidden><i></i></div>
+            <div class="run-acts"><button class="zb small" type="button" id="stopBtn">Stop</button></div>
           </div>
           <div class="view-info" id="viewInfo" hidden>
             <p class="view-prompt" id="viewPrompt"></p>

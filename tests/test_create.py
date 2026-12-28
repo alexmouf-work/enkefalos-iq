@@ -141,6 +141,29 @@ class Editing(unittest.TestCase):
             self.assertEqual(st["edit_left"], 0)
 
 
+class ReadBytes(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux") or sys.platform == "win32", "needs /proc or Windows")
+    def test_counts_what_a_process_reads(self):
+        import subprocess
+        from quantizer.create import engine
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "data.bin")
+            f.write_bytes(b"x" * (4 << 20))
+            p = subprocess.Popen([sys.executable, "-c", "import sys, time; open(sys.argv[1], 'rb').read(); time.sleep(5)",
+                                  str(f)])
+            try:
+                end, n = time.time() + 5, None
+                while time.time() < end:
+                    n = engine.process_read_bytes(p)
+                    if n and n >= 4 << 20:
+                        break
+                    time.sleep(0.1)
+                self.assertGreaterEqual(n or 0, 4 << 20)
+            finally:
+                p.kill()
+                p.wait()
+
+
 class Requests(unittest.TestCase):
     def test_image_request(self):
         ep, body, keep = work.build_request(sets.get("qwen-image-fast"),
@@ -368,6 +391,65 @@ class CreateTest(unittest.TestCase):
         self.assertEqual(sent["ref_images"], [PNG])
         self.assertEqual(sent["model"]["models"]["llm_vision"],
                          "text_encoders/mmproj-Qwen-Image-2.1-Turbo-Uncensored-F16.gguf")
+
+    def test_11_honest_loading_and_stop(self):
+        from quantizer.create import work as w
+        # loading: the engine reports a stage with no counts; the app measures the bytes the engine reads
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "load the model"})
+        seen = None
+        end = time.time() + 10
+        while time.time() < end:
+            g = self.get("/api/create/progress")["gen"]
+            if g["progress"].get("stage") == "preparing" and g["io"] and g["io"]["read"] > 0:
+                seen = g
+                break
+            time.sleep(0.1)
+        self.assertIsNotNone(seen, "no bytes read seen while loading")
+        files = sets.get("qwen-image-fast")["files"]
+        self.assertEqual(seen["io"]["total"], sum(f["size"] for f in files))
+        self.assertGreater(seen["stage_elapsed"], 0)
+        self.assertEqual(self.wait()["state"], "done")
+
+        # a job that never reaches a cancellation point: Stop ends the engine after the grace time
+        old, w.STOP_GRACE = w.STOP_GRACE, 1
+        try:
+            self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "stuck loading"})
+            end = time.time() + 10
+            while self.get("/api/create/progress")["gen"]["progress"].get("stage") != "preparing" and time.time() < end:
+                time.sleep(0.05)
+            t0 = time.time()
+            self.post("/api/create/cancel", {})
+            self.assertTrue(self.get("/api/create/progress")["gen"]["stopping"])
+            g = self.wait(timeout=10)
+            self.assertEqual(g["state"], "cancelled")
+            self.assertTrue(g["unloaded"])
+            self.assertLess(time.time() - t0, 6)
+            self.assertFalse(self.app.engine.running())
+        finally:
+            w.STOP_GRACE = old
+        # the next generation starts the engine again
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "a calm lake"})
+        self.assertEqual(self.wait()["state"], "done")
+
+    def test_12_stop_while_the_engine_starts(self):
+        self.app.engine.stop()
+        flag = self.models / "slow-start"
+        flag.write_text("")
+        try:
+            self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "a calm lake"})
+            end = time.time() + 10
+            while self.get("/api/create/progress")["gen"]["progress"].get("stage") != "starting" and time.time() < end:
+                time.sleep(0.05)
+            time.sleep(0.5)
+            t0 = time.time()
+            self.post("/api/create/cancel", {})
+            g = self.wait(timeout=10)
+            self.assertEqual(g["state"], "cancelled", g)
+            self.assertLess(time.time() - t0, 6)
+        finally:
+            flag.unlink()
+        self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "a calm lake"})
+        self.assertEqual(self.wait()["state"], "done")
 
 
 if __name__ == "__main__":

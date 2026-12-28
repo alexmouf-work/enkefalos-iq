@@ -86,6 +86,9 @@ select.zin { min-height: 40px; }
 .view-run { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
 .run-line { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .run-line b { font-weight: 500; }
+.run-detail, .run-silent { margin: 0; }
+.run-silent { color: var(--yellow); }
+.run-acts { display: flex; justify-content: flex-end; }
 .view-info { padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 8px; }
 .view-prompt { margin: 0; color: var(--t1); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .view-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }

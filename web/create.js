@@ -24,11 +24,55 @@ const SIZES = [
   ['Landscape 5:4', 5, 4], ['Landscape 3:2', 3, 2], ['Wide 16:9', 16, 9],
 ];
 const SECONDS = [1, 2, 3, 4, 5, 6, 8, 10];
+// the engine's stage names, in words; the engine reports a stage, never a made-up percentage
 const STAGES = {
-  starting: 'Starting the engine', queued: 'Waiting', waiting: 'Waiting', preparing: 'Loading the model',
-  conditioning: 'Reading the prompt', sampling: 'Drawing', vae_encode: 'Reading the image',
-  vae_decode: 'Finishing', audio_decode: 'Finishing the sound', upscaling: 'Upscaling', encoding: 'Saving',
+  starting: 'Starting the image engine', sending: 'Sending the request', queued: 'Waiting for the engine',
+  waiting: 'Waiting for the engine', preparing: 'Loading the model', conditioning: 'Encoding the prompt',
+  sampling: 'Sampling', vae_encode: 'Encoding the image (VAE)', vae_decode: 'Decoding with the VAE',
+  audio_decode: 'Decoding the audio', upscaling: 'Upscaling', adetailer: 'Fixing details (ADetailer)',
+  encoding: 'Saving the file', downloading: 'Downloading',
 };
+const DETAILS = {
+  negative_prompt: 'Encoding the negative prompt', image_condition: 'Encoding the image',
+  high_noise: 'high-noise pass', low_noise: 'low-noise pass',
+};
+
+function stageName(g) {
+  if (g.stopping) return 'Stopping';
+  const p = g.progress || {};
+  if (p.stage === 'conditioning' && DETAILS[p.detail]) return DETAILS[p.detail];
+  if (p.stage === 'encoding') return g.kind === 'video' ? 'Encoding the video file' : 'Saving the image';
+  let name = STAGES[p.stage] || (p.stage ? p.stage.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : 'Working');
+  if (p.stage === 'sampling' && (p.detail === 'high_noise' || p.detail === 'low_noise')) name += ` (${DETAILS[p.detail]})`;
+  return name;
+}
+
+// the measured numbers for this stage: [text, fraction for the bar or null]
+function stageDetail(g) {
+  const p = g.progress || {};
+  if (g.stopping) return ['If the engine has not stopped within 5 seconds, the app ends it.', null];
+  if (p.unit === 'steps' && p.total) {
+    let t = `Step ${p.completed || 0} of ${p.total}`;
+    if (p.completed > 0 && p.stage_elapsed_ms) {
+      const per = p.stage_elapsed_ms / 1000 / p.completed;
+      t += ` · ${per < 10 ? per.toFixed(1) : Math.round(per)} s per step`;
+      if (p.completed < p.total) t += ` · about ${fmtClock(per * (p.total - p.completed))} left`;
+    }
+    return [t, (p.completed || 0) / p.total];
+  }
+  if (p.unit === 'bytes' && p.total) return [`${fmtBytes(p.completed)} of ${fmtBytes(p.total)}`, p.completed / p.total];
+  const io = g.io;
+  if (io && io.read > 0 && p.stage !== 'sampling') {
+    const rate = io.rate && io.rate > 1e6 ? ` · ${fmtBytes(io.rate)}/s` : '';
+    if (io.total) {
+      const read = Math.min(io.read, io.total);
+      return [`${fmtBytes(read)} of ${fmtBytes(io.total)} of model files read${rate}`, read / io.total];
+    }
+    return [`${fmtBytes(io.read)} of model files read${rate}`, null];
+  }
+  if (p.stage === 'preparing') return ['The engine gives no count while it loads. Hard disks take longest.', null];
+  return ['', null];
+}
 
 const pic = () => (ui.kind === 'video' ? ui.start : ui.edit);
 const set = () => ui.sets.find((s) => s.id === ui.chosen[ui.kind] && s.kind === ui.kind)
@@ -88,6 +132,11 @@ function poll() {
   }, 600);
 }
 
+function note(text) {
+  $('genNote').textContent = text;
+  $('genNote').hidden = !text;
+}
+
 function finished() {
   const g = ui.gen;
   if (g.state === 'done' && g.result) {
@@ -95,6 +144,8 @@ function finished() {
   } else {
     if (g.state === 'failed') showErr('genErr', g.error || 'The generation failed.');
     else if (g.state === 'cancelled' && g.error) showErr('genErr', g.error);
+    else if (g.state === 'cancelled') note(g.unloaded
+      ? 'Stopped. The app ended the engine to stop at once, so the model loads again next time.' : 'Stopped.');
     // no new result: show what was there before
     const back = ui.before || ui.gallery[0];
     if (back) show(back);
@@ -402,6 +453,7 @@ async function generate() {
   const s = set();
   if (!s) return;
   showErr('genErr', '');
+  note('');
   const [w, h] = $('size').value.split('x').map(Number);
   const body = {
     set: s.id, prompt: $('prompt').value, negative: $('negative').value, width: w, height: h,
@@ -429,7 +481,14 @@ async function generate() {
 }
 
 $('goBtn').addEventListener('click', generate);
-$('cancelBtn').addEventListener('click', () => api('/api/create/cancel', {}));
+async function stop() {
+  ui.gen.stopping = true;
+  renderRun();
+  try { await api('/api/create/cancel', {}); } catch (e) { showErr('genErr', e.message); }
+  poll();
+}
+$('cancelBtn').addEventListener('click', stop);
+$('stopBtn').addEventListener('click', stop);
 $('prompt').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('goBtn').disabled && !$('goBtn').hidden) generate();
 });
@@ -443,12 +502,21 @@ function renderRun() {
   renderGo();
   if (!run) return;
   const p = g.progress || {};
-  const stage = STAGES[p.stage] || (p.stage ? p.stage.replace(/_/g, ' ') : 'Working');
-  $('runStage').textContent = stage + (p.detail === 'high_noise' ? ' (rough pass)' : p.detail === 'low_noise' ? ' (detail pass)' : '');
-  const steps = p.unit === 'steps' && p.total ? `Step ${p.completed} of ${p.total} · ` : '';
-  $('runText').textContent = steps + fmtClock(g.elapsed);
-  const pct = p.unit && p.total ? (100 * (p.completed || 0)) / p.total : 0;
-  $('runBar').firstElementChild.style.width = `${pct}%`;
+  const stage = stageName(g);
+  $('runStage').textContent = stage;
+  const inStage = p.stage_elapsed_ms != null ? p.stage_elapsed_ms / 1000 : g.stage_elapsed;
+  $('runText').textContent = `${fmtClock(inStage)} in this stage · ${fmtClock(g.elapsed)} in all`;
+  const [detail, frac] = stageDetail(g);
+  $('runDetail').textContent = detail;
+  $('runDetail').hidden = !detail;
+  $('runSilent').hidden = !(g.silent > 5);
+  $('runSilent').textContent = g.silent > 5 ? `No answer from the engine for ${Math.round(g.silent)} s.` : '';
+  $('runBar').hidden = frac == null;
+  $('runBar').firstElementChild.style.width = `${Math.min(100, 100 * (frac || 0))}%`;
+  $('stopBtn').disabled = !!g.stopping;
+  $('stopBtn').textContent = g.stopping ? 'Stopping…' : 'Stop';
+  $('cancelBtn').disabled = !!g.stopping;
+  $('cancelBtn').textContent = g.stopping ? 'Stopping…' : 'Stop';
   const box = $('viewMedia');
   if (g.preview && g.preview.b64) {
     let img = box.querySelector('img.preview');
@@ -460,8 +528,10 @@ function renderRun() {
     }
     img.src = `data:image/png;base64,${g.preview.b64}`;
   } else if (!box.querySelector('img.preview')) {
-    box.replaceChildren(el('div', 'view-wait'));
-    box.firstChild.append(loader('loader-sm'), el('span', 'zq', ui.kind === 'video' ? 'Making the video…' : 'Making the picture…'));
+    let w = box.querySelector('.view-wait');
+    if (!w) { w = el('div', 'view-wait'); box.replaceChildren(w); }
+    const before = !g.stopping && !['sampling', 'vae_decode', 'audio_decode', 'upscaling', 'adetailer', 'encoding'].includes(p.stage);
+    w.textContent = `${stage}.` + (before ? ' The preview appears when sampling starts.' : '');
   }
   $('viewInfo').hidden = true;
 }

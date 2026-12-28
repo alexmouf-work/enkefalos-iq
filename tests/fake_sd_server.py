@@ -61,9 +61,20 @@ def run(job: dict, body: dict) -> None:
     prompt = body.get("prompt", "")
     steps = 60 if "slow" in prompt else int((body.get("sample_params") or {}).get("sample_steps") or 4)
     job["status"], job["started"] = "generating", int(time.time() * 1000)
+    if "load" in prompt or "stuck" in prompt:
+        # as sd-server loading weights: stage "preparing", no counts, and no cancellation point. It reads the
+        # diffusion model file, so the operating system counts the bytes; "stuck" never finishes loading.
+        job["progress"] = {"stage": "preparing", "detail": "", "pass": 0, "completed": None, "total": None, "unit": None}
+        model = ROOT / str(((body.get("model") or {}).get("models") or {}).get("diffusion_model", ""))
+        with open(model, "rb") as f:
+            for _ in range(10_000 if "stuck" in prompt else 12):
+                if not f.read(4 << 20):
+                    f.seek(0)
+                time.sleep(0.1)
     job["progress"] = {"stage": "conditioning", "detail": "positive_prompt", "pass": 0, "completed": None,
                        "total": None, "unit": None}
     time.sleep(0.2)
+    t_sample = time.time()
     for i in range(steps):
         if job.get("cancel"):
             job.update(status="cancelled", completed=int(time.time() * 1000),
@@ -76,7 +87,7 @@ def run(job: dict, body: dict) -> None:
         if "crash" in prompt and i == 1:
             os._exit(3)
         job["progress"] = {"stage": "sampling", "detail": "", "pass": 1, "completed": i + 1, "total": steps,
-                           "unit": "steps"}
+                           "unit": "steps", "stage_elapsed_ms": int((time.time() - t_sample) * 1000) + 50}
         job["preview"] = {"pass": 1, "step": i + 1, "total_steps": steps, "b64_json": base64.b64encode(png(4, 4)).decode()}
         time.sleep(0.15 if "slow" in prompt else 0.05)
     if job["kind"] == "vid_gen":
@@ -166,6 +177,8 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if (ROOT / "slow-start").exists():   # a test of stopping while the engine starts
+        time.sleep(60)
     print(f"fake sd-server listening on {args.listen_ip}:{args.listen_port}", flush=True)
     sys.stdout.flush()
     ThreadingHTTPServer((args.listen_ip, args.listen_port), H).serve_forever()

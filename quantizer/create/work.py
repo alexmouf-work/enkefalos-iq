@@ -21,6 +21,7 @@ from .engine import Engine, EngineError, error_text
 
 log = logging.getLogger("quantizer.create")
 POLL = 0.5
+STOP_GRACE = 5      # seconds a job may take to reach the engine's next cancellation point before the engine is stopped
 MEDIA = re.compile(r"^[A-Za-z0-9_-]{1,80}\.(png|webm|webp|mp4)$")
 MAX_SIDE = 2048
 MAX_FRAMES = 241
@@ -118,14 +119,23 @@ class Generator:
         self.started = 0.0
         self.cancelled = threading.Event()
         self.thread: threading.Thread | None = None
+        self.stopping = False   # Stop was pressed and the job has not ended yet
+        self.unloaded = False   # Stop had to end the engine, so the model loads again next time
+        self.stage_started = 0.0
+        self.io: dict | None = None     # {read, total, rate}: model file bytes the engine read during this job
+        self.last_answer = 0.0
 
     def busy(self) -> bool:
         return self.state in ("starting", "running")
 
     def snapshot(self, with_preview: bool = True) -> dict:
         with self.lock:
+            now = time.monotonic()
             out = {"state": self.state, "error": self.error, "kind": self.kind, "progress": dict(self.progress),
-                   "result": self.result, "elapsed": (time.monotonic() - self.started) if self.started else 0}
+                   "result": self.result, "elapsed": (now - self.started) if self.started else 0,
+                   "stage_elapsed": (now - self.stage_started) if self.stage_started else 0,
+                   "stopping": self.stopping, "unloaded": self.unloaded, "io": self.io,
+                   "silent": (now - self.last_answer) if self.busy() and self.job_id and self.last_answer else 0}
             if with_preview and self.preview and self.busy():
                 out["preview"] = self.preview
             return out
@@ -137,21 +147,50 @@ class Generator:
                 raise GenerateError("A generation is running. Wait for it, or cancel it.")
             self.state, self.error, self.kind, self.job_id = "starting", "", s["kind"], None
             self.progress, self.preview, self.result = {"stage": "starting"}, None, None
-            self.started = time.monotonic()
+            self.started = self.stage_started = time.monotonic()
+            self.stopping = self.unloaded = False
+            self.io, self.last_answer = None, 0.0
             self.cancelled.clear()
-        self.thread = threading.Thread(target=self._run, args=(endpoint, body, keep, settings, model_dir, out_dir),
+        total = model_bytes(body, model_dir)
+        self.thread = threading.Thread(target=self._run, args=(endpoint, body, keep, settings, model_dir, out_dir, total),
                                        daemon=True, name="create-generate")
         self.thread.start()
         return self.snapshot()
 
     def cancel(self) -> None:
+        """Stop the generation. The engine stops a job at its next cancellation point; a job that has not stopped
+        after STOP_GRACE seconds (loading a model, or a long step) ends with the engine, which then loads the
+        model again next time."""
+        if not self.busy():
+            return
         self.cancelled.set()
+        with self.lock:
+            self.stopping = True
         jid = self.job_id
         if jid and self.engine.running():
             try:
-                self.engine.request("POST", f"/sdcpp/v1/jobs/{jid}/cancel", timeout=10)
+                self.engine.request("POST", f"/sdcpp/v1/jobs/{jid}/cancel", timeout=5)
             except OSError:
                 pass
+            threading.Thread(target=self._stop_watch, daemon=True, name="create-stop").start()
+        else:   # starting the engine or sending the request: nothing to cancel yet
+            self.engine.abort()
+
+    def _stop_watch(self) -> None:
+        end = time.monotonic() + STOP_GRACE
+        while time.monotonic() < end:
+            if not self.busy():
+                return
+            time.sleep(0.1)
+        if self.busy():
+            log.info("the job did not stop within %d s: stopping sd-server", STOP_GRACE)
+            with self.lock:
+                self.unloaded = True
+            self.engine.abort()
+
+    def _stage(self, stage: str) -> None:
+        with self.lock:
+            self.progress, self.stage_started = {"stage": stage}, time.monotonic()
 
     def release(self) -> None:
         """The chat model needs the graphics card: stop any generation and the server."""
@@ -161,12 +200,17 @@ class Generator:
                 self.error = "Stopped: the chat model needed the graphics card."
         self.engine.stop()
 
-    def _run(self, endpoint: str, body: dict, keep: dict, settings: dict, model_dir: str, out_dir: Path) -> None:
+    def _run(self, endpoint: str, body: dict, keep: dict, settings: dict, model_dir: str, out_dir: Path,
+             total: int | None = None) -> None:
         try:
             gpu.claim("create")
+            if not self.engine.ready():
+                self._stage("starting")
             self.engine.ensure(settings, model_dir)
             if self.cancelled.is_set():
                 raise _Cancelled()
+            self._stage("sending")
+            base = self.engine.read_bytes()
             code, data = self.engine.request("POST", endpoint, body, timeout=120)
             if code not in (200, 202):
                 raise GenerateError(error_text(data) or f"sd-server refused the request ({code}).")
@@ -175,7 +219,7 @@ class Generator:
                 self.state = "running"
             if self.cancelled.is_set():
                 self.cancel()
-            job = self._wait()
+            job = self._wait(base, total)
             st = job.get("status")
             if st == "cancelled" or self.cancelled.is_set() and st != "completed":
                 raise _Cancelled()
@@ -187,18 +231,25 @@ class Generator:
         except _Cancelled:
             with self.lock:
                 self.state = "cancelled"
-        except (GenerateError, EngineError) as e:
-            with self.lock:
-                self.state, self.error = "failed", str(e)
         except Exception as e:
-            log.exception("generation failed")
             with self.lock:
-                self.state, self.error = "failed", f"Something went wrong: {e}"
+                if self.cancelled.is_set():     # stopping the engine made the request fail: that is the stop
+                    self.state = "cancelled"
+                elif isinstance(e, (GenerateError, EngineError)):
+                    self.state, self.error = "failed", str(e)
+                else:
+                    log.exception("generation failed")
+                    self.state, self.error = "failed", f"Something went wrong: {e}"
         finally:
             self.job_id = None
+            with self.lock:
+                self.stopping = False
 
-    def _wait(self) -> dict:
+    def _wait(self, base: int | None = None, total: int | None = None) -> dict:
         lost = 0
+        self.last_answer = time.monotonic()
+        last = (time.monotonic(), 0)
+        rate = None
         while True:
             time.sleep(POLL)
             if not self.engine.running():
@@ -215,10 +266,26 @@ class Generator:
                     raise GenerateError("sd-server stopped answering.")
                 continue
             lost = 0
+            self.last_answer = time.monotonic()
             if code != 200:
                 raise GenerateError(error_text(job) or f"The job was lost ({code}).")
+            now_read = self.engine.read_bytes()
+            if base is not None and now_read is not None:
+                read, t = max(0, now_read - base), time.monotonic()
+                if t - last[0] >= 1:
+                    cur = (read - last[1]) / (t - last[0])
+                    rate = cur if rate is None else rate * 0.6 + cur * 0.4
+                    last = (t, read)
+                io = {"read": read, "total": total, "rate": rate}
+            else:
+                io = None
             with self.lock:
-                self.progress = job.get("progress") or {}
+                self.io = io
+                new = job.get("progress") or {}
+                if (new.get("stage"), new.get("detail"), new.get("pass")) != (
+                        self.progress.get("stage"), self.progress.get("detail"), self.progress.get("pass")):
+                    self.stage_started = time.monotonic()
+                self.progress = new
                 pv = job.get("preview")
                 if pv and pv.get("b64_json"):
                     self.preview = {"b64": pv["b64_json"], "step": pv.get("step"), "total": pv.get("total_steps")}
@@ -228,6 +295,16 @@ class Generator:
 
 class _Cancelled(Exception):
     pass
+
+
+def model_bytes(body: dict, model_dir: str) -> int | None:
+    """Size of the model files a request names (the most the engine reads to load them), or None."""
+    files = list(((body.get("model") or {}).get("models") or {}).values())
+    files += ["loras/" + str(l.get("path")) for l in body.get("lora") or []]
+    try:
+        return sum((Path(model_dir) / f).stat().st_size for f in files) or None
+    except OSError:
+        return None
 
 
 # ---- results -------------------------------------------------------------------------------------------------

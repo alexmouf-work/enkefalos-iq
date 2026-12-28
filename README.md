@@ -227,7 +227,13 @@ The Create page makes images, changes images that you give it, and makes videos 
 3. **Settings:** the size, the steps, the CFG and the seed. Each set fills in its own values. Leave the seed empty for a new picture each time.
 4. Click **Make image**, **Edit image** or **Make video**. Ctrl+Enter in the prompt does the same. If the button is not available, the text next to it gives the reason.
 
-The app shows each stage, the step, and a rough preview while the model draws. **Cancel** stops it at the next step.
+While it works, the app shows the engine's current stage and only numbers that it measured:
+
+- **Loading the model:** how much of the model files the engine has read, and how fast. The engine reads up to the whole set (12.6 GB for the Fast set) the first time, or after you change sets. On a hard disk this takes several minutes.
+- **Sampling:** the step, the time per step, and about how long is left. A rough preview shows from the first step.
+- Each stage shows its own time and the total time. If the engine stops answering, the app says so.
+
+**Stop** ends the generation. The engine stops a job at its next checkpoint, usually the end of a step. If it has not stopped within 5 seconds, for example while it loads a model, the app ends the engine. The model then loads again next time.
 
 Each result goes to the gallery and to its folder (`Pictures\Enkefalos IQ` on Windows), with a `.json` file beside it that keeps the prompt and the settings. Under a result:
 

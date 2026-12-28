@@ -6,6 +6,7 @@ server serves every model set. It keeps loaded weights for the next generation.
 
 from __future__ import annotations
 
+import ctypes
 import http.client
 import json
 import logging
@@ -83,6 +84,47 @@ def stop_reason(prog: Path, code: int | None, tail: list[str]) -> str:
     return "sd-server stopped: " + (" | ".join(tail) or f"exit code {code}")
 
 
+class _IoCounters(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_ulonglong) for n in (
+        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+
+def process_read_bytes(proc: subprocess.Popen) -> int | None:
+    """Bytes the process has read from files so far, as the operating system counts them; None if unknown.
+
+    Windows: GetProcessIoCounters' ReadTransferCount. Linux: rchar in /proc/<pid>/io. Reads served from the
+    file cache count too: this measures what the program read, not what the disk did."""
+    try:
+        if sys.platform == "win32":
+            c = _IoCounters()
+            ok = ctypes.windll.kernel32.GetProcessIoCounters(ctypes.c_void_p(int(proc._handle)), ctypes.byref(c))  # type: ignore[attr-defined]
+            return int(c.ReadTransferCount) if ok else None
+        if sys.platform.startswith("linux"):
+            for line in Path(f"/proc/{proc.pid}/io").read_text().splitlines():
+                if line.startswith("rchar:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _end(p: subprocess.Popen, grace: float) -> None:
+    """Ask the process to exit; kill it after grace seconds."""
+    try:
+        if sys.platform == "win32":
+            p.send_signal(signal.CTRL_BREAK_EVENT)  # type: ignore[attr-defined]
+        else:
+            p.terminate()
+        p.wait(timeout=grace)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            p.kill()
+            p.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
 def free_port() -> int:
     import socket
     with socket.socket() as s:
@@ -102,6 +144,7 @@ class Engine:
         self.args = ""
         self.program = ""
         self.log: deque[str] = deque(maxlen=300)
+        self.aborting = threading.Event()
 
     def snapshot(self) -> dict:
         return {"state": self.state, "error": self.error, "model_dir": self.model_dir}
@@ -121,10 +164,15 @@ class Engine:
                     and self.args == args and self.program == str(prog))
             if same:
                 return
+            self.aborting.clear()
             self._start(prog, model_dir, args)
             proc = self.proc
             deadline = time.monotonic() + START_WAIT
             while True:
+                if self.aborting.is_set():
+                    _end(proc, 3)
+                    self.state = "idle"
+                    raise EngineError("Stopped.")
                 if proc.poll() is not None:
                     tail = [l for l in self.log if l.strip()][-8:]
                     self._fail(stop_reason(prog, proc.returncode, tail))
@@ -185,14 +233,23 @@ class Engine:
             if self.state != "failed":
                 self.state = "idle"
         if p and p.poll() is None:
-            try:
-                if sys.platform == "win32":
-                    p.send_signal(signal.CTRL_BREAK_EVENT)  # type: ignore[attr-defined]
-                else:
-                    p.terminate()
-                p.wait(timeout=10)
-            except (OSError, subprocess.TimeoutExpired):
-                p.kill()
+            _end(p, 10)
+
+    def abort(self) -> None:
+        """Stop the server now, also while it is starting (stop() waits for a start to finish)."""
+        self.aborting.set()
+        p = self.proc
+        if p and p.poll() is None:
+            _end(p, 3)
+        if self.state != "failed":
+            self.state = "idle"
+
+    def ready(self) -> bool:
+        return self.running() and self.state == "ready"
+
+    def read_bytes(self) -> int | None:
+        p = self.proc
+        return process_read_bytes(p) if p and p.poll() is None else None
 
     # ---- requests -------------------------------------------------------------------------------------
 
