@@ -66,6 +66,11 @@
           <h2>Prompt</h2>
           <div class="zcard pad">
             <textarea class="zin prompt" id="prompt" rows="5" spellcheck="true" placeholder="Describe the picture"></textarea>
+            <div class="improve" id="improveRow">
+              <button class="zb small" type="button" id="improveBtn" title="Rewrites your prompt in the form this model reads best, with the chat model from Infer">Improve prompt</button>
+              <span class="zq small" id="improveText" role="status"></span>
+              <button class="zb small" type="button" id="improveUndo" hidden>Undo</button>
+            </div>
             <div class="start" id="startBox" hidden>
               <div class="start-img" id="startDrop" tabindex="0" role="button" aria-label="Start image: choose or drop an image">
                 <img id="startImg" alt="" hidden>

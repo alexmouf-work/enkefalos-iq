@@ -215,7 +215,12 @@ class CreateTest(unittest.TestCase):
         cls.models = cls.tmp / "image-video-models"
         cls.out = cls.tmp / "out"
         bin_dir = fakes.fake_sd_bin(cls.tmp / "sdbin")
-        system.save_settings({"sd_bin": str(bin_dir), "create_dir": str(cls.models), "create_out": str(cls.out)})
+        system.save_settings({"sd_bin": str(bin_dir), "create_dir": str(cls.models), "create_out": str(cls.out),
+                              "model": ""})
+        cls.llama_bin = fakes.fake_bin(cls.tmp / "llama")
+        cls.chat_model = cls.tmp / "chat" / "fake-chat.gguf"
+        cls.chat_model.parent.mkdir(parents=True)
+        cls.chat_model.write_bytes(b"GGUF")
         for sid in ("qwen-image-fast", "wan-rapid-i2v"):
             put_files(cls.models, sets.get(sid))
         from quantizer.server import serve
@@ -450,6 +455,75 @@ class CreateTest(unittest.TestCase):
             flag.unlink()
         self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "a calm lake"})
         self.assertEqual(self.wait()["state"], "done")
+
+    def wait_improve(self, timeout=30):
+        end = time.time() + timeout
+        while time.time() < end:
+            imp = self.get("/api/create/progress")["improve"]
+            if imp["state"] not in ("loading", "writing"):
+                return imp
+            time.sleep(0.1)
+        self.fail("Improve prompt did not end")
+
+    def test_13_improve_prompt(self):
+        r = self.post("/api/create/improve", {"mode": "image", "prompt": "a fox"})
+        self.assertEqual(r["status"], 400)
+        self.assertIn("Choose a chat model in Infer", r["error"])
+        system.save_settings({"llama_bin": str(self.llama_bin), "model": str(self.chat_model)})
+        try:
+            self.assertEqual(self.post("/api/create/improve", {"mode": "image", "prompt": " "})["status"], 400)
+            self.assertEqual(self.post("/api/create/improve", {"mode": "poem", "prompt": "x"})["status"], 400)
+            # the image engine is running: loading the chat model stops it (one model on the card)
+            self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "a calm lake"})
+            self.assertEqual(self.wait()["state"], "done")
+            self.assertTrue(self.app.engine.running())
+            r = self.post("/api/create/improve", {"mode": "image", "prompt": "a red fox in snow"})
+            self.assertNotIn("status", r, r)
+            imp = self.wait_improve()
+            self.assertEqual(imp["state"], "done", imp)
+            self.assertIn("a red fox in snow", imp["result"])     # the fake model echoes the user's text
+            self.assertEqual(imp["original"], "a red fox in snow")
+            self.assertEqual(imp["model"], "fake-chat.gguf")
+            self.assertFalse(self.app.engine.running())
+            # each mode sends its own instructions
+            for mode, words in (("image", "Qwen-Image, a text-to-image model"), ("edit", "image editing"),
+                                ("video", "image-to-video")):
+                self.post("/api/create/improve", {"mode": mode, "prompt": "show prompt"})
+                imp = self.wait_improve()
+                self.assertIn(words, imp["result"], mode)
+            # Stop while it writes: the prompt stays as it was
+            os.environ["FAKE_DELAY"] = "0.05"
+            self.httpd.RequestHandlerClass.state.infer.runtime.stop()   # restart the fake with the delay
+            try:
+                self.post("/api/create/improve", {"mode": "image", "prompt": "long story"})
+                end = time.time() + 15
+                while self.get("/api/create/progress")["improve"]["state"] != "writing" and time.time() < end:
+                    time.sleep(0.05)
+                time.sleep(0.3)
+                self.post("/api/create/improve/cancel", {})
+                imp = self.wait_improve()
+                self.assertEqual(imp["state"], "cancelled")
+                self.assertEqual(imp["result"], "")
+            finally:
+                os.environ.pop("FAKE_DELAY", None)
+                self.httpd.RequestHandlerClass.state.infer.runtime.stop()
+            # no generation while it writes, and no writing while a generation runs
+            self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "slow heron"})
+            r = self.post("/api/create/improve", {"mode": "image", "prompt": "x"})
+            self.assertEqual(r["status"], 400)
+            self.assertIn("Wait for the image", r["error"])
+            self.post("/api/create/cancel", {})
+            self.wait()
+        finally:
+            self.httpd.RequestHandlerClass.state.infer.runtime.stop()
+            system.save_settings({"model": ""})
+
+    def test_14_prompt_cleaning(self):
+        from quantizer.create import improve
+        self.assertEqual(improve.clean('<think>x</think>Prompt: "A fox at dawn."'), "A fox at dawn.")
+        self.assertEqual(improve.clean("**Improved prompt:** A fox."), "A fox.")
+        self.assertEqual(improve.clean("“A fox.”"), "A fox.")
+        self.assertEqual(improve.clean('A sign that reads "Open".'), 'A sign that reads "Open".')
 
 
 if __name__ == "__main__":

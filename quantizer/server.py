@@ -44,6 +44,7 @@ class State:
         self.demo = demo
         self.infer = infer_api.InferApp()
         self.create = create_api.CreateApp()
+        self.create.attach(self.infer)
         self.job: jobs.Job | None = None
         self.lock = threading.Lock()
         self.last_info: dict[str, modelinfo.ModelInfo] = {}

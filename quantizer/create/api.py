@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import gpu, system
 from . import engine as enginemod
-from . import fetch, sets, work
+from . import fetch, improve, sets, work
 
 log = logging.getLogger("quantizer.create")
 PREFIX = "/api/create/"
@@ -20,7 +20,16 @@ class CreateApp:
         self.engine = enginemod.Engine()
         self.gen = work.Generator(self.engine)
         self.fetch = fetch.Fetch()
+        self.improver: improve.Improver | None = None
         gpu.register("create", self.gen.release)
+
+    def attach(self, infer) -> None:
+        """Give Improve prompt Infer's chat model."""
+        self.improver = improve.Improver(
+            infer, lambda: "Wait for the image or video to finish." if self.gen.busy() else "")
+
+    def improve_snapshot(self) -> dict | None:
+        return self.improver.snapshot() if self.improver else None
 
     def settings(self) -> dict:
         return system.load_settings()
@@ -56,6 +65,7 @@ class CreateApp:
             "sets": [sets.status(s, root) for s in sets.all_sets()],
             "download": self.fetch.snapshot(),
             "gen": self.gen.snapshot(with_preview=False),
+            "improve": self.improve_snapshot(),
             "model_dir": str(root), "out_dir": str(self.out_dir(st)), "folders": list(sets.FOLDERS),
             "vram": system.total_vram(), "ram": system.total_ram(),
             "settings": {k: st.get(k, "") for k in ("sd_bin", "sd_args", "create_dir", "create_out")},
@@ -75,6 +85,8 @@ class CreateApp:
                           for f in files if isinstance(f, dict) and not str(f.get("id") or "").startswith("@")]}
 
     def stop(self) -> None:
+        if self.improver:
+            self.improver.cancel()
         self.gen.cancel()
         self.fetch.cancel()
         self.engine.stop()
@@ -84,7 +96,7 @@ def handle_get(app: CreateApp, h, path: str, query: str):
     if path == "/api/create/state":
         return h._json(app.state())
     if path == "/api/create/progress":
-        return h._json({"gen": app.gen.snapshot(), "download": app.fetch.snapshot()})
+        return h._json({"gen": app.gen.snapshot(), "download": app.fetch.snapshot(), "improve": app.improve_snapshot()})
     if path == "/api/create/gallery":
         return h._json({"items": work.gallery(app.out_dir())})
     if path == "/api/create/catalog":
@@ -103,7 +115,7 @@ def handle_get(app: CreateApp, h, path: str, query: str):
 def handle_post(app: CreateApp, h, path: str, body: dict):
     try:
         return _post(app, h, path, body)
-    except (fetch.FetchError, work.GenerateError, enginemod.EngineError, ValueError) as e:
+    except (fetch.FetchError, work.GenerateError, enginemod.EngineError, improve.ImproveError, ValueError) as e:
         return h._error(str(e))
 
 
@@ -116,9 +128,19 @@ def _post(app: CreateApp, h, path: str, body: dict):
         status = sets.status(s, app.model_dir(st))
         if not status["ready"]:
             return h._error("This model set is missing files. Download them first.")
+        if app.improver and app.improver.busy():
+            return h._error("Wait for Improve prompt to finish.")
         if body.get("ref_image") and status["can_edit"] and not status["edit_ready"]:
             return h._error(f"Editing needs one more file ({status['edit_left'] / 1e9:.1f} GB). Download it first.")
         return h._json(app.gen.start(s, body, st, str(app.model_dir(st)), app.out_dir(st)))
+    if path == "/api/create/improve":
+        if not app.improver:
+            return h._error("Improve prompt is not available.")
+        return h._json(app.improver.start(str(body.get("mode") or ""), body.get("prompt")))
+    if path == "/api/create/improve/cancel":
+        if app.improver:
+            app.improver.cancel()
+        return h._json({"ok": True})
     if path == "/api/create/cancel":
         app.gen.cancel()
         return h._json({"ok": True})

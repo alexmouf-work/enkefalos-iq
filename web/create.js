@@ -77,6 +77,7 @@ function stageDetail(g) {
 const pic = () => (ui.kind === 'video' ? ui.start : ui.edit);
 const set = () => ui.sets.find((s) => s.id === ui.chosen[ui.kind] && s.kind === ui.kind)
   || ui.sets.find((s) => s.kind === ui.kind && s.ready) || ui.sets.find((s) => s.kind === ui.kind);
+const improving = () => ui.improve && ['loading', 'writing'].includes(ui.improve.state);
 const busy = () => ui.gen && ['starting', 'running'].includes(ui.gen.state);
 const downloading = () => ui.download && ui.download.state === 'downloading';
 const media = (f) => `/api/create/media/${encodeURIComponent(f)}`;
@@ -95,6 +96,7 @@ async function load() {
   ui.engine = st.engine;
   ui.download = st.download;
   ui.gen = st.gen;
+  ui.improve = st.improve;
   ui.settings = st.settings;
   ui.dirs = { models: st.model_dir, out: st.out_dir };
   $('engineNotice').hidden = !!st.engine.found;
@@ -103,7 +105,8 @@ async function load() {
   renderSets();
   renderDownload();
   renderRun();
-  if (busy() || downloading()) poll();
+  renderImprove();
+  if (busy() || downloading() || improving()) poll();
 }
 
 async function loadGallery() {
@@ -120,17 +123,98 @@ function poll() {
     try {
       const p = await api('/api/create/progress');
       const was = ui.download && ui.download.state;
+      const wasImp = improving();
       ui.gen = p.gen;
       ui.download = p.download;
+      ui.improve = p.improve;
+      renderImprove();
+      if (wasImp && !improving()) improved();
       renderRun();
       renderDownload();
       if (was === 'downloading' && p.download.state !== 'downloading') await load();
       if (ui.wasBusy && !busy()) finished();
       ui.wasBusy = busy();
     } catch (e) { /* the next poll tries again */ }
-    if (busy() || downloading()) poll();
+    if (busy() || downloading() || improving()) poll();
   }, 600);
 }
+
+// ---- improve prompt (the chat model from Infer rewrites the prompt) ------------------------------------
+
+const improveMode = () => (ui.kind === 'video' ? 'video' : ui.edit ? 'edit' : 'image');
+
+function renderImprove() {
+  const m = ui.improve;
+  const btn = $('improveBtn');
+  const text = $('improveText');
+  text.classList.remove('bad');
+  if (!m) { $('improveRow').hidden = true; return; }
+  $('improveRow').hidden = false;
+  if (improving()) {
+    btn.textContent = 'Stop';
+    btn.disabled = false;
+    const who = m.model ? ` (${m.model})` : '';
+    text.textContent = m.state === 'loading'
+      ? `Loading the chat model${who}${m.phase ? ': ' + m.phase : ''} · ${fmtClock(m.stage_elapsed)}`
+      : `Writing a more detailed prompt${who} · ${fmtClock(m.stage_elapsed)}`;
+    if (m.state === 'writing' && m.result) $('prompt').value = m.result;
+    $('prompt').readOnly = true;
+    return;
+  }
+  $('prompt').readOnly = false;
+  btn.textContent = 'Improve prompt';
+  btn.disabled = busy();
+  btn.title = busy() ? 'Wait for the image or video to finish.'
+    : 'Rewrites your prompt in the form this model reads best, with the chat model from Infer';
+  if (!ui.improveNote) text.textContent = '';
+}
+
+function improved() {
+  const m = ui.improve;
+  const text = $('improveText');
+  if (m.state === 'done') {
+    ui.undo = m.original;
+    $('prompt').value = m.result;
+    $('improveUndo').hidden = false;
+    ui.improveNote = true;
+    text.textContent = `Rewritten by ${m.model || 'the chat model'}. Check it, then make the image. The image engine loads again first.`;
+  } else {
+    $('prompt').value = m.original || $('prompt').value;
+    ui.improveNote = true;
+    text.textContent = m.state === 'failed' ? m.error : 'Stopped. Your prompt is unchanged.';
+    text.classList.toggle('bad', m.state === 'failed');
+  }
+  renderGo();
+}
+
+$('improveBtn').addEventListener('click', async () => {
+  if (improving()) {
+    await api('/api/create/improve/cancel', {});
+    poll();
+    return;
+  }
+  ui.improveNote = false;
+  $('improveUndo').hidden = true;
+  $('improveText').classList.remove('bad');
+  try {
+    ui.improve = await api('/api/create/improve', { mode: improveMode(), prompt: $('prompt').value });
+    renderImprove();
+    renderGo();
+    poll();
+  } catch (e) {
+    ui.improveNote = true;
+    $('improveText').textContent = e.message;
+    $('improveText').classList.add('bad');
+  }
+});
+
+$('improveUndo').addEventListener('click', () => {
+  if (ui.undo != null) $('prompt').value = ui.undo;
+  ui.undo = null;
+  $('improveUndo').hidden = true;
+  ui.improveNote = false;
+  $('improveText').textContent = '';
+});
 
 function note(text) {
   $('genNote').textContent = text;
@@ -443,6 +527,7 @@ function goBlocked(s, editing) {
     if (downloading() && ui.download.set === s.id) return 'This model set is downloading.';
     return s.custom ? 'Some files of this model set are missing.' : 'Download this model set first.';
   }
+  if (improving()) return 'Wait for Improve prompt to finish.';
   if (ui.kind === 'video' && s.needs_image && !ui.start) return 'Add a start image.';
   if (editing && !s.can_edit) return 'This model set cannot edit images.';
   if (editing && !s.edit_ready) return 'Download the file that editing needs first.';
