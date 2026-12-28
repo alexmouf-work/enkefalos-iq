@@ -117,3 +117,15 @@ select.zin { min-height: 40px; }
 .cs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cs-grid .f:first-child { grid-column: auto; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--t2); cursor: pointer; }
+
+/* ---- preview popup of a gallery item ---- */
+.veil.lb, :root.light .veil.lb { padding: 24px; background: rgba(8, 8, 7, 0.88); }
+.lb-box { display: flex; flex-direction: column; gap: 10px; width: 100%; height: 100%; min-width: 0; animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.lb-media { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.lb-media img, .lb-media video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.lb-media img { cursor: zoom-out; }
+.lb-bar { display: flex; align-items: center; gap: 8px; background: var(--n800); padding: 8px 10px; }
+.lb-text { flex: 1; min-width: 0; }
+.lb-prompt { margin: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-text .zq { margin: 2px 0 0; }
+.view-media img:not(.preview) { cursor: zoom-in; }

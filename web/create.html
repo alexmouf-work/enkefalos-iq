@@ -141,6 +141,22 @@
   </main>
 </div>
 
+<!-- preview of a gallery item -->
+<div class="veil lb" id="lbVeil" hidden>
+  <div class="lb-box" role="dialog" aria-modal="true" aria-label="Preview">
+    <div class="lb-media" id="lbMedia"></div>
+    <div class="lb-bar">
+      <button class="zb zib" type="button" id="lbPrev" aria-label="Previous" title="Previous (Left arrow key)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <div class="lb-text">
+        <p class="lb-prompt" id="lbPrompt"></p>
+        <p class="zq small" id="lbMeta"></p>
+      </div>
+      <button class="zb zib" type="button" id="lbNext" aria-label="Next" title="Next (Right arrow key)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button class="zb zib" type="button" data-close aria-label="Close" title="Close (Esc)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </div>
+</div>
+
 <!-- settings -->
 <div class="veil" id="veil" hidden>
   <div class="dialog zcard" role="dialog" aria-modal="true" aria-labelledby="setTitle">

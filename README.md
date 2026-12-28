@@ -225,7 +225,8 @@ The Create page makes images, changes images that you give it, and makes videos 
 1. **Model:** choose a model set. A set is all the files that one model needs: the diffusion model, the text encoder, the VAE, and sometimes a LoRA. If files are missing, click **Download**. The app gets them from Hugging Face and puts them in the image and video models folder.
 2. **Prompt:** describe the image, or what happens in the video. For a video, add a start image: drop an image on the box, or click **Choose…**. To change an image, put it in the **Image to change** box on the Image tab, and describe the change.
    **Improve prompt** rewrites a short prompt as a more detailed one, in the form that the model reads best. It uses the chat model that you chose in Infer. For an image, it writes descriptive sentences. For an edit, it writes one clear instruction. For a video, it describes only the motion and the camera, because the start image gives the rest. Check the result before you use it; **Undo** brings back your own prompt. The chat model and the image engine share the graphics card, so the image engine loads again for the next image.
-3. **Settings:** the size, the steps, the CFG and the seed. Each set fills in its own values. Leave the seed empty for a new picture each time.
+3. **Settings:** the size, the steps, the CFG and the seed.
+   Click an item in the gallery to open a large preview. The left and right arrow keys, or the chevrons, show the previous and next items. Esc closes it. Each set fills in its own values. Leave the seed empty for a new picture each time.
 4. Click **Make image**, **Edit image** or **Make video**. Ctrl+Enter in the prompt does the same. If the button is not available, the text next to it gives the reason.
 
 While it works, the app shows the engine's current stage and only numbers that it measured:

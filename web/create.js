@@ -623,6 +623,67 @@ function renderRun() {
 
 // ---- viewer and gallery -------------------------------------------------------------------------------
 
+function metaText(item) {
+  const bits = [item.set_name, `${item.width}×${item.height}`, `${item.steps} steps`, `CFG ${item.cfg}`, `seed ${item.seed}`];
+  if (item.kind === 'video') bits.push(`${item.frames} frames at ${item.fps} fps`);
+  if (item.edited) bits.push('edited from an image');
+  if (item.seconds) bits.push(`made in ${fmtClock(item.seconds)}`);
+  return bits.filter(Boolean).join(' · ');
+}
+
+// ---- preview popup: the full-size image or video, with the previous and next gallery items -------------
+
+function preview(item) {
+  ui.lb = item;
+  const box = $('lbMedia');
+  box.replaceChildren();
+  if (/\.(webm|mp4)$/.test(item.file)) {
+    const v = el('video');
+    v.src = media(item.file);
+    v.controls = true; v.loop = true; v.autoplay = true; v.playsInline = true;
+    box.append(v);
+  } else {
+    const img = el('img');
+    img.src = media(item.file);
+    img.alt = item.prompt;
+    box.append(img);
+  }
+  $('lbPrompt').textContent = item.prompt;
+  $('lbPrompt').title = item.prompt;
+  const i = ui.gallery.findIndex((g) => g.file === item.file);
+  $('lbMeta').textContent = (i >= 0 ? `${i + 1} of ${ui.gallery.length} · ` : '') + metaText(item);
+  $('lbPrev').disabled = i <= 0;
+  $('lbNext').disabled = i < 0 || i >= ui.gallery.length - 1;
+  if ($('lbVeil').hidden) {
+    $('lbVeil').hidden = false;
+    $('lbVeil').querySelector('[data-close]').focus();
+  }
+}
+
+function previewStep(d) {
+  if (!ui.lb || $('lbVeil').hidden) return;
+  const i = ui.gallery.findIndex((g) => g.file === ui.lb.file);
+  const next = ui.gallery[i + d];
+  if (next) preview(next);
+}
+
+// the image fills the space (letterboxed), so a click on it or on the space around it closes, as on the veil
+$('lbMedia').addEventListener('click', (e) => { if (e.target.tagName !== 'VIDEO') $('lbVeil').hidden = true; });
+$('lbVeil').querySelector('.lb-box').addEventListener('click', (e) => { if (e.target.classList.contains('lb-box')) $('lbVeil').hidden = true; });
+$('lbPrev').addEventListener('click', () => previewStep(-1));
+$('lbNext').addEventListener('click', () => previewStep(1));
+// a closed popup stops its video
+new MutationObserver(() => { if ($('lbVeil').hidden) { $('lbMedia').replaceChildren(); ui.lb = null; } })
+  .observe($('lbVeil'), { attributes: true, attributeFilter: ['hidden'] });
+document.addEventListener('keydown', (e) => {
+  if ($('lbVeil').hidden) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); previewStep(-1); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); previewStep(1); }
+});
+$('viewMedia').addEventListener('click', (e) => {   // a video's own controls take its clicks: it has a Preview button
+  if (ui.showing && e.target.matches('img:not(.preview)')) preview(ui.showing);
+});
+
 function show(item) {
   ui.showing = item;
   const box = $('viewMedia');
@@ -640,11 +701,7 @@ function show(item) {
   }
   $('viewInfo').hidden = false;
   $('viewPrompt').textContent = item.prompt;
-  const bits = [item.set_name, `${item.width}×${item.height}`, `${item.steps} steps`, `CFG ${item.cfg}`, `seed ${item.seed}`];
-  if (item.kind === 'video') bits.push(`${item.frames} frames at ${item.fps} fps`);
-  if (item.edited) bits.push('edited from an image');
-  if (item.seconds) bits.push(`made in ${fmtClock(item.seconds)}`);
-  $('viewMeta').textContent = bits.filter(Boolean).join(' · ');
+  $('viewMeta').textContent = metaText(item);
   const acts = $('viewActs');
   acts.replaceChildren();
   const btn = (label, fn, cls = 'zb small') => {
@@ -658,6 +715,7 @@ function show(item) {
     btn('Edit', () => editItem(item));
     btn('Animate', () => animate(item));
   }
+  btn('Preview', () => preview(item));
   btn('Use settings', () => reuse(item));
   btn('Copy prompt', (b) => copyText(item.prompt, b));
   const del = btn('Delete', async (b) => {
@@ -754,7 +812,10 @@ function renderGallery() {
       img.alt = '';
       b.append(img);
     }
-    b.addEventListener('click', () => { if (!busy()) show(item); });
+    b.addEventListener('click', () => {
+      if (!busy()) show(item);
+      preview(item);
+    });
     g.append(b);
   }
   $('galEmpty').hidden = ui.gallery.length > 0;
