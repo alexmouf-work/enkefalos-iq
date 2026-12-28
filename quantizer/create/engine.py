@@ -23,6 +23,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import bundle, system
+from . import ffmpeg as ffmpegmod
 
 log = logging.getLogger("quantizer.create")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -142,6 +143,7 @@ class Engine:
         self.error = ""
         self.model_dir = ""
         self.args = ""
+        self.ffmpeg: str | None = None
         self.program = ""
         self.log: deque[str] = deque(maxlen=300)
         self.aborting = threading.Event()
@@ -161,7 +163,7 @@ class Engine:
         args = str(settings.get("sd_args") or "").strip()
         with self.lock:
             same = (self.proc and self.proc.poll() is None and self.state == "ready" and self.model_dir == model_dir
-                    and self.args == args and self.program == str(prog))
+                    and self.args == args and self.program == str(prog) and self.ffmpeg == ffmpegmod.find())
             if same:
                 return
             self.aborting.clear()
@@ -205,8 +207,12 @@ class Engine:
             cmd += shlex.split(args, posix=sys.platform != "win32")
         log.info("starting sd-server: %s", " ".join(cmd))
         flags = NO_WINDOW | (subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0)
+        env = dict(os.environ)
+        self.ffmpeg = ffmpegmod.find()      # sd-server runs it to write video with sound
+        if self.ffmpeg:
+            env["SD_FFMPEG_PATH"] = self.ffmpeg
         self.proc = subprocess.Popen(cmd, cwd=str(work), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL, creationflags=flags, env=dict(os.environ))
+                                     stdin=subprocess.DEVNULL, creationflags=flags, env=env)
         self.state, self.error = "starting", ""
         self.model_dir, self.args, self.program = model_dir, args, str(prog)
         self.log.clear()

@@ -126,7 +126,7 @@ def _post(app: CreateApp, h, path: str, body: dict):
         if not s:
             return h._error("Choose a model set.")
         status = sets.status(s, app.model_dir(st))
-        if not status["ready"]:
+        if not status["files_ready"]:
             return h._error("This model set is missing files. Download them first.")
         if app.improver and app.improver.busy():
             return h._error("Wait for Improve prompt to finish.")
@@ -136,7 +136,7 @@ def _post(app: CreateApp, h, path: str, body: dict):
     if path == "/api/create/improve":
         if not app.improver:
             return h._error("Improve prompt is not available.")
-        return h._json(app.improver.start(str(body.get("mode") or ""), body.get("prompt")))
+        return h._json(app.improver.start(str(body.get("mode") or ""), body.get("prompt"), bool(body.get("sound"))))
     if path == "/api/create/improve/cancel":
         if app.improver:
             app.improver.cancel()

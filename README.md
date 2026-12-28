@@ -248,12 +248,15 @@ Each result goes to the gallery and to its folder (`Pictures\Enkefalos IQ` on Wi
 
 | Set | Makes | Download | Notes |
 |---|---|---|---|
-| Qwen-Image 2.1 Uncensored · Fast | Images | 12.6 GB | 8 steps with ChatR Labs' Turbo LoRA |
-| Qwen-Image 2.1 Uncensored · Best quality | Images | the same files | 35 steps at CFG 5, about 8 times slower |
+| Qwen-Image 2.1 Uncensored · Fast | Images | 12.6 GB | 12 steps with ChatR Labs' Turbo LoRA (made for 8) |
+| Qwen-Image 2.1 Uncensored · Best quality | Images | the same files | 35 steps at CFG 5, about 6 times slower |
 | Wan 2.2 Rapid NSFW · Image to video | Videos | 18.4 GB | 4 steps, from a start image |
+| LTX-2.3 · Video with sound | Videos with sound | 24.4 GB | 12 steps, from a prompt or a start image |
 
 - The image sets use [ChatR Labs' uncensored Qwen-Image 2.1](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized) (Q6_K) and [AtomicChat's abliterated text encoder](https://huggingface.co/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF) (AD-Q4_K).
 - The video set uses [Phr00t's WAN 2.2 Rapid all-in-one](https://huggingface.co/Phr00t/WAN2.2-14B-Rapid-AllInOne), NSFW merge v10, as a [GGUF copy](https://huggingface.co/desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10) (Q4_K_M). It adds the UMT5 text encoder, CLIP vision and the Wan 2.1 VAE.
+- The sound set uses [Lightricks' LTX-2.3](https://huggingface.co/Lightricks/LTX-2.3), distilled 1.1, as [Unsloth's GGUF](https://huggingface.co/unsloth/LTX-2.3-GGUF) (Q4_K_S), with Google's Gemma 3 12B text encoder (Q4_K_M). The model makes the sound with the picture: describe the sounds and any speech in the prompt. Turn **Sound** off for a silent video. On a 12 GB card, the weights that do not fit stay in RAM.
+- The engine writes a video with sound through [FFmpeg](https://www.gyan.dev/ffmpeg/builds/). The sound set downloads `ffmpeg.exe` (39 MB) from Gyan's FFmpeg 9.1 essentials build and checks its size and CRC-32. An FFmpeg on the PATH also works.
 
 **Editing images.** The Qwen-Image sets edit images too. Editing needs one more file, the text encoder's vision projector (1.2 GB, from the same AtomicChat repository). The app asks you to download it the first time that you edit. The result keeps the size of the image you give, unless you choose another size.
 

@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from .. import gpu
-from . import sets
+from . import ffmpeg, sets
 from .engine import Engine, EngineError, error_text
 
 log = logging.getLogger("quantizer.create")
@@ -67,7 +67,7 @@ def build_request(s: dict, req: dict) -> tuple[str, dict, dict]:
     kind = s["kind"]
     width = _num(req.get("width"), 64, MAX_SIDE, default=d.get("width", 1024))
     height = _num(req.get("height"), 64, MAX_SIDE, default=d.get("height", 1024))
-    mult = 16 if kind == "video" else 32
+    mult = int(d.get("multiple") or (16 if kind == "video" else 32))
     width, height = max(mult, width // mult * mult), max(mult, height // mult * mult)
     steps = _num(req.get("steps"), 1, 150, default=d.get("steps", 20))
     cfg = _num(req.get("cfg"), 0.0, 30.0, kind=float, default=d.get("cfg", 1.0))
@@ -83,7 +83,12 @@ def build_request(s: dict, req: dict) -> tuple[str, dict, dict]:
     ref = _image_data(req.get("ref_image"), "image to change") if kind == "image" else None
     if ref and not sets.can_edit(s):
         raise GenerateError("This model set cannot edit images. Choose a Qwen-Image set.")
-    r = sets.resolve(s, edit=bool(ref))
+    sound = kind == "video" and sets.has_sound(s) and req.get("sound", True) is not False
+    if sound and not ffmpeg.find():
+        raise GenerateError("Video with sound needs FFmpeg. Download it with the set's files, or turn Sound off."
+                            if s.get("needs_ffmpeg") else
+                            "Video with sound needs FFmpeg. Put ffmpeg on the PATH, or turn Sound off.")
+    r = sets.resolve(s, edit=bool(ref), sound=sound)
     body = {"prompt": prompt, "negative_prompt": negative, "width": width, "height": height, "seed": seed,
             "sample_params": sample, "lora": [{"path": lora_id(l["path"]), "multiplier": l["multiplier"]} for l in r["loras"]],
             "model": {"recipe": r["recipe"], "models": r["slots"]}, "preview": "proj", "preview_interval": 1}
@@ -96,7 +101,7 @@ def build_request(s: dict, req: dict) -> tuple[str, dict, dict]:
         if s.get("needs_image") and not image:
             raise GenerateError("This model makes video from an image. Add a start image.")
         body.update(video_frames=frames, fps=fps, init_image=image, output_format="webm", output_compression=90)
-        keep.update(frames=frames, fps=fps, from_image=bool(image))
+        keep.update(frames=frames, fps=fps, from_image=bool(image), sound=sound)
         return "/sdcpp/v1/vid_gen", body, keep
     if ref:
         body["ref_images"] = [ref]

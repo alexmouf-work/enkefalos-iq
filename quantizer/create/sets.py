@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 
 from .. import system
+from . import ffmpeg
 
 _lock = threading.Lock()
 
@@ -28,7 +29,7 @@ CATEGORY = {
     "diffusion_model": "diffusion_models", "high_noise_diffusion_model": "diffusion_models",
     "llm": "text_encoders", "llm_vision": "text_encoders", "t5xxl": "text_encoders", "clip_l": "text_encoders",
     "clip_g": "text_encoders", "umt5": "text_encoders",
-    "vae": "vae", "tae": "vae",
+    "vae": "vae", "tae": "vae", "audio_vae": "vae", "embeddings_connectors": "text_encoders",
     "clip_vision": "clip_vision", "llm_vision": "text_encoders",
     "lora": "loras",
 }
@@ -65,16 +66,32 @@ _WAN = [
      "size": 253815318},
 ]
 
+# Video with sound: Lightricks' LTX-2.3 (22B) makes the picture and its sound together. The distilled 1.1 model
+# (made for 8 steps at CFG 1; the app uses 12 by default) as Unsloth's Q4_K_S GGUF, Google's Gemma 3 12B text encoder and the two connectors; the audio VAE
+# decodes the sound (without it the video is silent). Weights that do not fit the card stay in RAM (auto-fit).
+_LTX_REPO = "unsloth/LTX-2.3-GGUF"
+_LTX = [
+    {"slot": "diffusion_model", "repo": _LTX_REPO, "file": "distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_S.gguf",
+     "size": 12961578016},
+    {"slot": "llm", "repo": "unsloth/gemma-3-12b-it-GGUF", "file": "gemma-3-12b-it-Q4_K_M.gguf", "size": 7300778336},
+    {"slot": "embeddings_connectors", "repo": _LTX_REPO,
+     "file": "text_encoders/ltx-2.3-22b-distilled_embeddings_connectors.safetensors", "size": 2312144712},
+    {"slot": "vae", "repo": _LTX_REPO, "file": "vae/ltx-2.3-22b-distilled_video_vae.safetensors", "size": 1452256522},
+    {"slot": "audio_vae", "repo": _LTX_REPO, "file": "vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
+     "size": 364853140},
+]
+SOUND_SLOT = "audio_vae"
+
 PRESETS = [
     {"id": "qwen-image-fast", "name": "Qwen-Image 2.1 Uncensored · Fast", "kind": "image", "recipe": "qwen-image-21",
-     "note": "8 steps with the Turbo LoRA. Makes and edits images.",
+     "note": "12 steps with the Turbo LoRA. Makes and edits images.",
      "links": ["https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
                "https://huggingface.co/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF"],
      "files": _QWEN + [_QWEN_TURBO_LORA], "edit_files": [_QWEN_VISION],
-     "defaults": {"steps": 8, "cfg": 1.0, "sampler": "euler", "width": 1024, "height": 1024}},
+     "defaults": {"steps": 12, "cfg": 1.0, "sampler": "euler", "width": 1024, "height": 1024}},
     {"id": "qwen-image-best", "name": "Qwen-Image 2.1 Uncensored · Best quality", "kind": "image",
      "recipe": "qwen-image-21",
-     "note": "35 steps at CFG 5, about 8 times slower than Fast. Same files, without the LoRA.",
+     "note": "35 steps at CFG 5, about 6 times slower than Fast. Same files, without the LoRA.",
      "links": ["https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized"],
      "files": list(_QWEN), "edit_files": [_QWEN_VISION],
      "defaults": {"steps": 35, "cfg": 5.0, "sampler": "euler", "width": 1024, "height": 1024}},
@@ -84,6 +101,13 @@ PRESETS = [
                "https://huggingface.co/desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10"],
      "files": list(_WAN), "needs_image": True,
      "defaults": {"steps": 4, "cfg": 1.0, "sampler": "euler", "width": 832, "height": 480, "frames": 49, "fps": 16}},
+    {"id": "ltx23-sound", "name": "LTX-2.3 · Video with sound", "kind": "video", "recipe": "ltx23-distilled",
+     "note": "12 steps. Makes the video and its sound, from a prompt alone or from a start image. Also downloads"
+             " FFmpeg (39 MB), which writes the sound into the video file.",
+     "links": ["https://huggingface.co/Lightricks/LTX-2.3", "https://huggingface.co/unsloth/LTX-2.3-GGUF"],
+     "files": list(_LTX), "needs_ffmpeg": True,
+     "defaults": {"steps": 12, "cfg": 1.0, "sampler": "euler", "width": 768, "height": 512, "frames": 121, "fps": 24,
+                  "multiple": 32, "frame_step": 8}},
 ]
 
 DEFAULT_KEYS = ("steps", "cfg", "sampler", "width", "height", "frames", "fps", "negative", "flow_shift")
@@ -199,17 +223,26 @@ def can_edit(s: dict) -> bool:
     return s.get("kind") == "image" and (bool(s.get("edit_files")) or bool(s.get("custom")))
 
 
-def resolve(s: dict, edit: bool = False) -> dict:
+def has_sound(s: dict) -> bool:
+    """Whether the set can make sound with its video (it has an audio VAE)."""
+    if s.get("custom"):
+        return SOUND_SLOT in s.get("slots", {})
+    return any(f["slot"] == SOUND_SLOT for f in s.get("files", []))
+
+
+def resolve(s: dict, edit: bool = False, sound: bool = True) -> dict:
     """A set as the generator uses it: {recipe, slots: {slot: id}, loras: [{path, multiplier}]}.
 
-    edit adds the files that editing needs (the vision projector)."""
+    edit adds the files that editing needs (the vision projector); sound=False leaves out the audio VAE, so the
+    video is silent."""
     if s.get("custom"):
-        return {"recipe": s["recipe"], "slots": dict(s["slots"]), "loras": list(s["loras"])}
+        slots = {k: v for k, v in s["slots"].items() if sound or k != SOUND_SLOT}
+        return {"recipe": s["recipe"], "slots": slots, "loras": list(s["loras"])}
     slots, loras = {}, []
     for f in s["files"] + (list(s.get("edit_files") or []) if edit else []):
         if f["slot"] == "lora":
             loras.append({"path": file_id(f), "multiplier": f.get("multiplier", 1.0)})
-        else:
+        elif sound or f["slot"] != SOUND_SLOT:
             slots[f["slot"]] = file_id(f)
     return {"recipe": s["recipe"], "slots": slots, "loras": loras}
 
@@ -219,11 +252,14 @@ def status(s: dict, root: Path) -> dict:
     out = {k: s.get(k) for k in ("id", "name", "kind", "recipe", "note", "links", "defaults", "needs_image")}
     out["custom"] = bool(s.get("custom"))
     out["can_edit"] = can_edit(s)
+    out["has_sound"] = has_sound(s)
+    out["ffmpeg"] = bool(ffmpeg.find()) if out["has_sound"] else None
     if s.get("custom"):
         ids = list(s["slots"].values()) + [l["path"] for l in s["loras"]]
         missing = [i for i in ids if not present(root, i)]
         out.update(files=[{"id": i, "here": i not in missing} for i in ids], missing=len(missing), left=0,
-                   ready=not missing, slots=s["slots"], loras=s["loras"], edit_left=0, edit_ready=not missing)
+                   ready=not missing, files_ready=not missing, slots=s["slots"], loras=s["loras"], edit_left=0,
+                   edit_ready=not missing)
         return out
     files, left = [], 0
     for f in s["files"]:
@@ -231,10 +267,17 @@ def status(s: dict, root: Path) -> dict:
         files.append({"id": file_id(f), "repo": f["repo"], "file": f["file"], "size": f.get("size"), "here": here})
         if not here:
             left += f.get("size") or 0
+    files_ready = all(f["here"] for f in files)    # the model files: enough for a silent video
+    if s.get("needs_ffmpeg"):     # downloads with the set's files
+        here = bool(out["ffmpeg"])
+        files.append({"id": "ffmpeg", "repo": "", "file": "FFmpeg (ffmpeg.exe, for the sound)",
+                      "size": ffmpeg.SOURCE["packed"], "here": here, "link": ffmpeg.SOURCE["page"]})
+        if not here:
+            left += ffmpeg.SOURCE["packed"]
     ready = all(f["here"] for f in files)
     edit_left = sum(f.get("size") or 0 for f in s.get("edit_files") or []
                     if not present(root, file_id(f), f.get("size")))
-    out.update(files=files, missing=sum(not f["here"] for f in files), left=left, ready=ready,
+    out.update(files=files, missing=sum(not f["here"] for f in files), left=left, ready=ready, files_ready=files_ready,
                edit_left=edit_left, edit_ready=out["can_edit"] and ready and not edit_left)
     return out
 

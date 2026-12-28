@@ -37,6 +37,79 @@ def put_files(root: Path, s: dict, key: str = "files") -> None:
             h.truncate(f["size"])
 
 
+class RangeServer:
+    """A local web server that answers Range requests, as GitHub's release downloads do."""
+
+    def __init__(self, data: bytes) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        blob = data
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                rng = self.headers.get("Range", "")
+                a, _, b = rng.removeprefix("bytes=").partition("-")
+                start = int(a) if a else 0
+                end = min(int(b) if b else len(blob) - 1, len(blob) - 1)
+                body = blob[start:end + 1]
+                self.send_response(206 if rng else 200)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(blob)}")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/ffmpeg.zip"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def ffmpeg_zip(program: bytes) -> tuple[bytes, dict]:
+    """A zip shaped like Gyan's FFmpeg build, and the SOURCE that names its ffmpeg."""
+    import io
+    import zipfile
+    import zlib
+    buf = io.BytesIO()
+    member = "ffmpeg-test_build/bin/ffmpeg.exe"
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ffmpeg-test_build/README.txt", "test\n")
+        z.writestr(member, program)
+        z.writestr("ffmpeg-test_build/bin/ffprobe.exe", b"probe" * 1000)
+    data = buf.getvalue()
+    info = zipfile.ZipFile(io.BytesIO(data)).getinfo(member)
+    return data, {"member": member, "size": len(program), "packed": info.compress_size,
+                  "crc": zlib.crc32(program), "page": "https://example.invalid/"}
+
+
+class FFmpegDownload(unittest.TestCase):
+    def test_reads_only_the_member_and_checks_it(self):
+        from quantizer.create import ffmpeg
+        program = b"#!/bin/sh\necho ffmpeg\n" + os.urandom(200_000)
+        data, src = ffmpeg_zip(program)
+        server = RangeServer(data)
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            src["url"] = server.url
+            seen = []
+            out = ffmpeg.download(tmp / "ffmpeg", on_bytes=seen.append, source=src)
+            self.assertEqual(out.read_bytes(), program)
+            self.assertEqual(seen[-1], src["packed"])          # only the compressed member was downloaded
+            self.assertLess(src["packed"], len(data))
+            bad = dict(src, crc=src["crc"] ^ 1)
+            with self.assertRaises(ffmpeg.FFmpegError):
+                ffmpeg.download(tmp / "other", source=bad)
+            self.assertFalse((tmp / "other").exists())
+            self.assertFalse((tmp / "other.part").exists())
+        finally:
+            server.close()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class Sets(unittest.TestCase):
     def test_presets_resolve_to_sd_server_ids(self):
         fast = sets.get("qwen-image-fast")
@@ -171,7 +244,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(ep, "/sdcpp/v1/img_gen")
         self.assertEqual((body["width"], body["height"]), (992, 768))   # multiples of 32
         self.assertEqual(body["seed"], 42)
-        self.assertEqual(body["sample_params"]["sample_steps"], 8)
+        self.assertEqual(body["sample_params"]["sample_steps"], 12)
         self.assertEqual(body["sample_params"]["guidance"]["txt_cfg"], 1.0)
         self.assertEqual(body["model"]["recipe"], "qwen-image-21")
         # sd-server names LoRAs by their path inside loras/
@@ -517,6 +590,67 @@ class CreateTest(unittest.TestCase):
         finally:
             self.httpd.RequestHandlerClass.state.infer.runtime.stop()
             system.save_settings({"model": ""})
+
+    def test_15_video_with_sound(self):
+        from unittest import mock
+        from quantizer.create import ffmpeg
+        s = sets.get("ltx23-sound")
+        program = b"#!/bin/sh\necho ffmpeg\n" + b"x" * 50_000
+        data, src = ffmpeg_zip(program)
+        server = RangeServer(data)
+        src["url"] = server.url
+        own = ffmpeg.own_path()
+        try:
+            with mock.patch.object(ffmpeg.shutil, "which", return_value=None), mock.patch.dict(ffmpeg.SOURCE, src):
+                st = {x["id"]: x for x in self.get("/api/create/state")["sets"]}["ltx23-sound"]
+                self.assertTrue(st["has_sound"])
+                self.assertFalse(st["ffmpeg"])
+                self.assertEqual(st["defaults"]["frame_step"], 8)
+                put_files(self.models, s)
+                st = {x["id"]: x for x in self.get("/api/create/state")["sets"]}["ltx23-sound"]
+                self.assertFalse(st["ready"])                  # FFmpeg is one of the set's downloads
+                self.assertEqual(st["left"], src["packed"])
+                # sound needs FFmpeg; with Sound off the video is silent and needs no audio VAE
+                r = self.post("/api/create/generate", {"set": "ltx23-sound", "prompt": "rain on a roof",
+                                                       "frames": 9, "fps": 24})
+                self.assertEqual(r["status"], 400)
+                self.assertIn("needs FFmpeg", r["error"])
+                r = self.post("/api/create/generate", {"set": "ltx23-sound", "prompt": "rain on a roof",
+                                                       "frames": 9, "fps": 24, "sound": False, "width": 700})
+                self.assertNotIn("status", r, r)
+                g = self.wait()
+                self.assertEqual(g["state"], "done", g)
+                sent = self.requests()[-1]["body"]
+                self.assertNotIn("audio_vae", sent["model"]["models"])
+                self.assertEqual(sent["model"]["recipe"], "ltx23-distilled")
+                self.assertEqual(sent["width"], 672)            # LTX sizes are multiples of 32
+                self.assertFalse(g["result"]["sound"])
+                # the download gets FFmpeg only (the model files are here)
+                self.post("/api/create/download", {"set": "ltx23-sound"})
+                end = time.time() + 20
+                while self.get("/api/create/progress")["download"]["state"] == "downloading" and time.time() < end:
+                    time.sleep(0.1)
+                d = self.get("/api/create/progress")["download"]
+                self.assertEqual(d["state"], "done", d)
+                self.assertEqual(own.read_bytes(), program)
+                st = {x["id"]: x for x in self.get("/api/create/state")["sets"]}["ltx23-sound"]
+                self.assertTrue(st["ready"] and st["ffmpeg"])
+                # with sound: the engine restarts with SD_FFMPEG_PATH, the audio VAE is sent, and the file has sound
+                r = self.post("/api/create/generate", {"set": "ltx23-sound", "prompt": "rain on a roof",
+                                                       "frames": 9, "fps": 24})
+                self.assertNotIn("status", r, r)
+                g = self.wait()
+                self.assertEqual(g["state"], "done", g)
+                sent = self.requests()[-1]["body"]
+                self.assertEqual(sent["model"]["models"]["audio_vae"],
+                                 "vae/vae/ltx-2.3-22b-distilled_audio_vae.safetensors")
+                self.assertTrue(g["result"]["sound"])
+                self.assertIn(b"+OPUS", (self.out / g["result"]["file"]).read_bytes())
+                self.assertEqual(self.app.engine.ffmpeg, str(own))
+        finally:
+            server.close()
+            own.unlink(missing_ok=True)
+            self.httpd.RequestHandlerClass.state.create.engine.stop()
 
     def test_14_prompt_cleaning(self):
         from quantizer.create import improve

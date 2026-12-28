@@ -8,6 +8,7 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import struct
 import sys
 import threading
@@ -33,6 +34,10 @@ RECIPES = [
     {"id": "wan21-i2v", "name": "Wan 2.1 I2V", "slots": [{"id": "diffusion_model", "required": True},
      {"id": "t5xxl", "required": True}, {"id": "clip_vision", "required": False}, {"id": "vae", "required": False}],
      "defaults": {"video_frames": 33, "fps": 16}},
+    {"id": "ltx23-distilled", "name": "LTX 2.3 Distilled 1.1", "slots": [{"id": "diffusion_model", "required": True},
+     {"id": "llm", "required": True}, {"id": "embeddings_connectors", "required": True},
+     {"id": "vae", "required": False}, {"id": "audio_vae", "required": False}],
+     "defaults": {"video_frames": 121, "fps": 24}},
 ]
 JOBS: dict = {}
 LOCK = threading.Lock()
@@ -90,10 +95,20 @@ def run(job: dict, body: dict) -> None:
                            "unit": "steps", "stage_elapsed_ms": int((time.time() - t_sample) * 1000) + 50}
         job["preview"] = {"pass": 1, "step": i + 1, "total_steps": steps, "b64_json": base64.b64encode(png(4, 4)).decode()}
         time.sleep(0.15 if "slow" in prompt else 0.05)
+    sound = bool(((body.get("model") or {}).get("models") or {}).get("audio_vae"))
+    if job["kind"] == "vid_gen" and sound:
+        # as sd-server: WebM with sound is written by FFmpeg (SD_FFMPEG_PATH or PATH); without it the job fails
+        job["progress"] = {"stage": "audio_decode", "detail": "", "pass": 0, "completed": None, "total": None, "unit": None}
+        time.sleep(0.1)
+        ff = os.environ.get("SD_FFMPEG_PATH")   # the app always names the FFmpeg it found
+        if not ff or not os.path.isfile(ff):
+            job.update(status="failed", completed=int(time.time() * 1000),
+                       error={"code": "generation_failed", "message": "video output format 'webm' requires FFmpeg"})
+            return
     if job["kind"] == "vid_gen":
         job["result"] = {"output_format": "webm", "mime_type": "video/webm", "fps": body.get("fps", 16),
                          "frame_count": body.get("video_frames", 33),
-                         "b64_json": base64.b64encode(b"\x1aE\xdf\xa3FAKEWEBM" + prompt.encode()).decode()}
+                         "b64_json": base64.b64encode(b"\x1aE\xdf\xa3FAKEWEBM" + (b"+OPUS" if sound else b"") + prompt.encode()).decode()}
     else:
         job["result"] = {"output_format": "png",
                          "images": [{"index": 0, "b64_json": base64.b64encode(png(body["width"] // 64, body["height"] // 64)).decode()}]}

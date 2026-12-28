@@ -39,7 +39,16 @@ SYSTEM = {
               " 'gently' or 'quickly', then one camera movement, such as 'the camera pushes in slowly', 'the camera"
               " pulls out', 'the camera moves left', 'the camera tilts up', 'the camera orbits' or 'fixed camera'."
               " No scene changes, no long action sequences, no readable text." + COMMON),
+    "video_text": ("You write prompts for a text-to-video model. Rewrite the user's idea as one paragraph of 3 to 5"
+                   " plain sentences, under 100 words: the subject and the setting first, then one simple, continuous"
+                   " action with speed words such as 'slowly' or 'quickly', then the light and the style, then one"
+                   " camera movement, such as 'the camera pushes in slowly' or 'fixed camera'. No scene changes, no"
+                   " long action sequences, no readable text." + COMMON),
 }
+# Added for a model that makes sound with the picture (LTX-2.3): its prompts describe the sound in the same paragraph.
+SOUND = (" This model also makes the sound. End with one or two sentences that describe what is heard: the sounds of"
+         " the action and the place, music if the user wants it, and any speech, with the exact words in double"
+         " quotes and who says them.")
 MODES = tuple(SYSTEM)
 MAX_PROMPT = 4000
 
@@ -88,7 +97,7 @@ class Improver:
                     "elapsed": (now - self.started) if self.started else 0,
                     "stage_elapsed": (now - self.stage_started) if self.stage_started else 0}
 
-    def start(self, mode: str, prompt: str) -> dict:
+    def start(self, mode: str, prompt: str, sound: bool = False) -> dict:
         prompt = str(prompt or "").strip()
         if mode not in MODES:
             raise ImproveError("Unknown kind of prompt.")
@@ -114,7 +123,7 @@ class Improver:
             self.mode, self.model, self.phase = mode, model, ""
             self.started = self.stage_started = time.monotonic()
             self.cancelled.clear()
-        threading.Thread(target=self._run, args=(mode, prompt, model, settings), daemon=True,
+        threading.Thread(target=self._run, args=(mode, prompt, model, settings, sound), daemon=True,
                          name="create-improve").start()
         return self.snapshot()
 
@@ -125,7 +134,7 @@ class Improver:
         with self.lock:
             self.phase = text
 
-    def _run(self, mode: str, prompt: str, model: str, settings: dict) -> None:
+    def _run(self, mode: str, prompt: str, model: str, settings: dict, sound: bool = False) -> None:
         rt = self.infer.runtime
         try:
             rt.ensure(model, settings, on_status=self._phase, cancelled=self.cancelled)
@@ -133,7 +142,8 @@ class Improver:
                 raise _Stopped()
             with self.lock:
                 self.state, self.phase, self.stage_started = "writing", "", time.monotonic()
-            body = {"messages": [{"role": "system", "content": SYSTEM[mode]}, {"role": "user", "content": prompt}],
+            system_text = SYSTEM[mode] + (SOUND if sound and mode.startswith("video") else "")
+            body = {"messages": [{"role": "system", "content": system_text}, {"role": "user", "content": prompt}],
                     "max_tokens": 600, "temperature": 0.7, "chat_template_kwargs": {"enable_thinking": False}}
             parts: list[str] = []
             for chunk in rt.stream(body, self.cancelled):

@@ -141,7 +141,7 @@ function poll() {
 
 // ---- improve prompt (the chat model from Infer rewrites the prompt) ------------------------------------
 
-const improveMode = () => (ui.kind === 'video' ? 'video' : ui.edit ? 'edit' : 'image');
+const improveMode = () => (ui.kind === 'video' ? (ui.start ? 'video' : 'video_text') : ui.edit ? 'edit' : 'image');
 
 function renderImprove() {
   const m = ui.improve;
@@ -197,7 +197,7 @@ $('improveBtn').addEventListener('click', async () => {
   $('improveUndo').hidden = true;
   $('improveText').classList.remove('bad');
   try {
-    ui.improve = await api('/api/create/improve', { mode: improveMode(), prompt: $('prompt').value });
+    ui.improve = await api('/api/create/improve', { mode: improveMode(), prompt: $('prompt').value, sound: wantSound() });
     renderImprove();
     renderGo();
     poll();
@@ -247,6 +247,7 @@ function renderKind() {
     b.setAttribute('aria-selected', String(on));
   });
   document.querySelectorAll('.vid').forEach((n) => { n.hidden = ui.kind !== 'video'; });
+  renderSound();
   promptHint();
   applyDefaults();
 }
@@ -257,21 +258,29 @@ function applyDefaults() {
   $('steps').value = d.steps ?? 20;
   $('cfg').value = d.cfg ?? 1;
   $('fps').value = d.fps ?? 16;
-  renderSizes();
-  renderFrames();
+  renderSizes(true);
+  renderFrames(true);
   renderStart();
+  renderSound();
 }
+
+function renderSound() {
+  const s = set();
+  $('soundRow').hidden = !(ui.kind === 'video' && s && s.has_sound);
+}
+
+const wantSound = () => { const s = set(); return ui.kind === 'video' && !!s && !!s.has_sound && $('sound').checked; };
 
 function promptHint() {
   $('prompt').placeholder = ui.kind === 'video' ? 'Describe what happens in the video'
     : ui.edit ? 'Describe the change, for example: make it night, add a red scarf' : 'Describe the picture';
 }
 
-function renderSizes() {
+function renderSizes(reset = false) {      // reset: the set changed, so use its default size
   const s = set();
   const d = (s && s.defaults) || {};
   const w0 = d.width || 1024, h0 = d.height || 1024, area = w0 * h0;
-  const mult = ui.kind === 'video' ? 16 : 32;
+  const mult = d.multiple || (ui.kind === 'video' ? 16 : 32);
   const sel = $('size');
   const was = sel.value;
   sel.replaceChildren();
@@ -291,7 +300,7 @@ function renderSizes() {
     if (w === w0 && h === h0) continue;
     add(label, w, h);
   }
-  if ([...sel.options].some((o) => o.value === was) && !p) sel.value = was;
+  if (!reset && [...sel.options].some((o) => o.value === was) && !p) sel.value = was;
 }
 
 function fitArea(ratio, area, mult) {
@@ -301,21 +310,22 @@ function fitArea(ratio, area, mult) {
   return [w, h];
 }
 
-function renderFrames() {
+function renderFrames(reset = false) {     // reset: the set changed, so use its default length
   const sel = $('frames');
   const fps = Math.max(1, +$('fps').value || 16);
   const s = set();
   const want = (s && s.defaults && s.defaults.frames) || 49;
+  const step = (s && s.defaults && s.defaults.frame_step) || 4;   // Wan wants 4n + 1 frames, LTX 8n + 1
   const was = sel.value;
   sel.replaceChildren();
   for (const sec of SECONDS) {
-    const n = Math.round((sec * fps) / 4) * 4 + 1;    // Wan wants 4n + 1 frames
+    const n = Math.round((sec * fps) / step) * step + 1;
     const o = el('option', null, `${sec} s · ${n} frames`);
     o.value = String(n);
     sel.append(o);
   }
   const vals = [...sel.options].map((o) => +o.value);
-  const pick = was && vals.includes(+was) ? +was : vals.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
+  const pick = !reset && was && vals.includes(+was) ? +was : vals.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
   sel.value = String(pick);
 }
 
@@ -523,12 +533,17 @@ function renderGo() {
 function goBlocked(s, editing) {
   if (!s) return 'Choose a model set.';
   if (!ui.engine || !ui.engine.found) return 'stable-diffusion.cpp was not found. Set its folder in Settings.';
-  if (!s.ready) {
+  if (!(s.files_ready ?? s.ready)) {
     if (downloading() && ui.download.set === s.id) return 'This model set is downloading.';
     return s.custom ? 'Some files of this model set are missing.' : 'Download this model set first.';
   }
   if (improving()) return 'Wait for Improve prompt to finish.';
   if (ui.kind === 'video' && s.needs_image && !ui.start) return 'Add a start image.';
+  if (wantSound() && !s.ffmpeg) {
+    if (downloading() && ui.download.set === s.id) return 'FFmpeg is downloading. Wait for it, or turn Sound off.';
+    return s.custom ? 'Video with sound needs FFmpeg. Put ffmpeg on the PATH, or turn Sound off.'
+      : `Video with sound needs FFmpeg (${fmtBytes(s.left)}). Download it, or turn Sound off.`;
+  }
   if (editing && !s.can_edit) return 'This model set cannot edit images.';
   if (editing && !s.edit_ready) return 'Download the file that editing needs first.';
   return '';
@@ -546,6 +561,7 @@ async function generate() {
   };
   if (ui.kind === 'video') {
     body.frames = $('frames').value;
+    body.sound = wantSound();
     body.fps = $('fps').value;
     if (ui.start) body.init_image = ui.start.data;
   } else if (ui.edit) {
@@ -578,7 +594,8 @@ $('prompt').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('goBtn').disabled && !$('goBtn').hidden) generate();
 });
 $('seedRand').addEventListener('click', () => { $('seed').value = ''; });
-$('fps').addEventListener('change', renderFrames);
+$('fps').addEventListener('change', () => renderFrames());
+$('sound').addEventListener('change', renderGo);
 
 function renderRun() {
   const g = ui.gen;
@@ -626,6 +643,7 @@ function renderRun() {
 function metaText(item) {
   const bits = [item.set_name, `${item.width}×${item.height}`, `${item.steps} steps`, `CFG ${item.cfg}`, `seed ${item.seed}`];
   if (item.kind === 'video') bits.push(`${item.frames} frames at ${item.fps} fps`);
+  if (item.kind === 'video' && item.sound) bits.push('with sound');
   if (item.edited) bits.push('edited from an image');
   if (item.seconds) bits.push(`made in ${fmtClock(item.seconds)}`);
   return bits.filter(Boolean).join(' · ');

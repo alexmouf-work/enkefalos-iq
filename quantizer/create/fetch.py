@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import bundle, procs, system
 from ..infer.hub import part_prefixes
-from . import sets
+from . import ffmpeg, sets
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -41,6 +41,7 @@ class Fetch:
         self.rate: float | None = None
         self.proc: subprocess.Popen | None = None
         self.cancelled = threading.Event()
+        self.ff_got = 0         # bytes of FFmpeg downloaded
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -62,6 +63,9 @@ class Fetch:
                 if not sets.present(root, fid, f.get("size")):
                     folder = root / sets.CATEGORY[f["slot"]]
                     todo.append({"repo": f["repo"], "file": f["file"], "dir": str(folder), "size": int(f.get("size") or 0)})
+            if s.get("needs_ffmpeg") and not ffmpeg.find():
+                todo.append({"ffmpeg": True, "file": "ffmpeg.exe", "dir": str(ffmpeg.own_path().parent),
+                             "size": ffmpeg.SOURCE["packed"]})
             if not todo:
                 raise FetchError("All of this set's files are here.")
             need = sum(i["size"] for i in todo) - sum(_have(i) for i in todo)
@@ -71,7 +75,7 @@ class Fetch:
                 raise FetchError(f"Not enough free space in {root}: it needs {need / 1e9:.1f} GB, "
                                  f"{free / 1e9:.1f} GB is free.")
             self.state, self.set_id, self.error, self.items = "downloading", s["id"], None, todo
-            self.total, self.done, self.rate = sum(i["size"] for i in todo), 0, None
+            self.total, self.done, self.rate, self.ff_got = sum(i["size"] for i in todo), 0, None, 0
             self.cancelled.clear()
         threading.Thread(target=self._run, args=(token,), daemon=True, name="create-download").start()
         return self.snapshot()
@@ -85,6 +89,9 @@ class Fetch:
     def _bytes_now(self) -> int:
         size = 0
         for it in self.items:
+            if it.get("ffmpeg"):
+                size += it["size"] if ffmpeg.find() else self.ff_got
+                continue
             got = _have(it)
             if got:
                 size += got
@@ -113,7 +120,7 @@ class Fetch:
             with self.lock:
                 self.done = min(size, self.total)
                 for it in self.items:
-                    it["finished"] = _have(it) == it["size"] > 0
+                    it["finished"] = bool(ffmpeg.find()) if it.get("ffmpeg") else _have(it) == it["size"] > 0
                 if len(samples) > 1 and samples[-1][0] - samples[0][0] >= 2 and size > samples[0][1]:
                     self.rate = (size - samples[0][1]) / (samples[-1][0] - samples[0][0])
 
@@ -123,10 +130,24 @@ class Fetch:
         tail: list[str] = []
         try:
             watcher.start()
+            if any(it.get("ffmpeg") for it in self.items):     # first: it is small
+                try:
+                    ffmpeg.download(ffmpeg.own_path(), on_bytes=self._ff_bytes, cancelled=self.cancelled)
+                except ffmpeg.FFmpegError as e:
+                    if self.cancelled.is_set():
+                        raise
+                    raise FetchError(f"FFmpeg did not download: {e}") from e
+                except OSError as e:
+                    raise FetchError(f"FFmpeg did not download: {e}") from e
+            hf = [it for it in self.items if not it.get("ffmpeg")]
+            if not hf:
+                with self.lock:
+                    self.state, self.done = "done", self.total
+                return
             env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
             if token:
                 env["HF_TOKEN"] = token
-            self.proc = subprocess.Popen([bundle.python(), "-c", CODE, json.dumps(self.items)],
+            self.proc = subprocess.Popen([bundle.python(), "-c", CODE, json.dumps(hf)],
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                          env=env, creationflags=NO_WINDOW, start_new_session=sys.platform != "win32",
                                          text=True, encoding="utf-8", errors="replace")
@@ -145,7 +166,7 @@ class Fetch:
             if code != 0:
                 why = [t for t in tail if "Error" in t or "error" in t] or tail[-3:]
                 raise FetchError("The download stopped: " + " / ".join(why[-3:]))
-            for it in self.items:   # the notes are only for resuming a part file
+            for it in hf:   # the notes are only for resuming a part file
                 shutil.rmtree(Path(it["dir"]) / ".cache", ignore_errors=True)
             with self.lock:
                 self.state, self.done = "done", self.total
@@ -155,6 +176,10 @@ class Fetch:
                 self.error = str(e)
         finally:
             stop.set()
+
+
+    def _ff_bytes(self, n: int) -> None:
+        self.ff_got = n
 
 
 def _have(it: dict) -> int:

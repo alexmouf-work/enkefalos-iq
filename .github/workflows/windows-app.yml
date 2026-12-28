@@ -73,6 +73,20 @@ jobs:
           # the CUDA build needs the NVIDIA driver, which this machine lacks: the checks run the same release's CPU build
           python packaging/fetch_sd.py sd-cpu-check --tag "${{ inputs.sd_tag }}" --build cpu
 
+      - name: FFmpeg for video with sound (the app's download, and the encoding the engine asks for)
+        run: |
+          python -c "from pathlib import Path; from quantizer.create import ffmpeg; p = ffmpeg.download(Path('ffmpeg-check/ffmpeg.exe')); print('downloaded', p, p.stat().st_size)"
+          $ff = "ffmpeg-check/ffmpeg.exe"
+          $enc = & $ff -hide_banner -encoders | Out-String
+          if ($enc -notmatch 'libvpx-vp9') { throw 'FFmpeg has no libvpx-vp9 encoder' }
+          if ($enc -notmatch 'libopus') { throw 'FFmpeg has no libopus encoder' }
+          & $ff -hide_banner -loglevel error -f lavfi -i "testsrc=size=256x160:rate=24:duration=1" -f lavfi -i "sine=frequency=440:duration=1" -c:v libvpx-vp9 -crf 18 -b:v 0 -pix_fmt yuv420p -c:a libopus -f webm -y ffmpeg-check/sound.webm
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg could not write WebM with sound (exit $LASTEXITCODE)" }
+          $probe = & $ff -hide_banner -i ffmpeg-check/sound.webm 2>&1 | Out-String
+          if ($probe -notmatch 'Audio: opus' -or $probe -notmatch 'Video: vp9') { throw "The WebM lacks VP9 video or Opus sound: $probe" }
+          Write-Host "PASS: FFmpeg downloads and writes WebM with VP9 video and Opus sound"
+          $global:LASTEXITCODE = 0
+
       - name: Get a tiny test model
         continue-on-error: true
         run: |
