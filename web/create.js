@@ -12,6 +12,7 @@ const ui = {
   gen: null,
   gallery: [],
   start: null,          // start image for a video: {data, w, h}
+  edit: null,           // image to change, on the Image tab: {data, w, h}
   showing: null,        // the gallery item in the viewer
   timer: null,
   settings: {},
@@ -25,10 +26,11 @@ const SIZES = [
 const SECONDS = [1, 2, 3, 4, 5, 6, 8, 10];
 const STAGES = {
   starting: 'Starting the engine', queued: 'Waiting', waiting: 'Waiting', preparing: 'Loading the model',
-  conditioning: 'Reading the prompt', sampling: 'Drawing', vae_encode: 'Reading the start image',
+  conditioning: 'Reading the prompt', sampling: 'Drawing', vae_encode: 'Reading the image',
   vae_decode: 'Finishing', audio_decode: 'Finishing the sound', upscaling: 'Upscaling', encoding: 'Saving',
 };
 
+const pic = () => (ui.kind === 'video' ? ui.start : ui.edit);
 const set = () => ui.sets.find((s) => s.id === ui.chosen[ui.kind] && s.kind === ui.kind)
   || ui.sets.find((s) => s.kind === ui.kind && s.ready) || ui.sets.find((s) => s.kind === ui.kind);
 const busy = () => ui.gen && ['starting', 'running'].includes(ui.gen.state);
@@ -110,7 +112,7 @@ function renderKind() {
     b.setAttribute('aria-selected', String(on));
   });
   document.querySelectorAll('.vid').forEach((n) => { n.hidden = ui.kind !== 'video'; });
-  $('prompt').placeholder = ui.kind === 'video' ? 'Describe what happens in the video' : 'Describe the picture';
+  promptHint();
   applyDefaults();
 }
 
@@ -123,6 +125,11 @@ function applyDefaults() {
   renderSizes();
   renderFrames();
   renderStart();
+}
+
+function promptHint() {
+  $('prompt').placeholder = ui.kind === 'video' ? 'Describe what happens in the video'
+    : ui.edit ? 'Describe the change, for example: make it night, add a red scarf' : 'Describe the picture';
 }
 
 function renderSizes() {
@@ -138,9 +145,10 @@ function renderSizes() {
     o.value = `${w}x${h}`;
     sel.append(o);
   };
-  if (ui.kind === 'video' && ui.start) {
-    const [w, h] = fitArea(ui.start.w / ui.start.h, area, mult);
-    add('Like the start image', w, h);
+  const p = pic();
+  if (p) {
+    const [w, h] = fitArea(p.w / p.h, area, mult);
+    add(ui.kind === 'video' ? 'Like the start image' : 'Like the image to change', w, h);
   }
   add('Model default', w0, h0);
   for (const [label, a, b] of SIZES) {
@@ -148,7 +156,7 @@ function renderSizes() {
     if (w === w0 && h === h0) continue;
     add(label, w, h);
   }
-  if ([...sel.options].some((o) => o.value === was) && !(ui.kind === 'video' && ui.start)) sel.value = was;
+  if ([...sel.options].some((o) => o.value === was) && !p) sel.value = was;
 }
 
 function fitArea(ratio, area, mult) {
@@ -192,13 +200,15 @@ function renderSets() {
     if (s.note) t.append(el('span', null, s.note));
     const tag = el('span', 't ' + (s.ready ? 't-green' : 't-yel'),
       s.ready ? 'Ready' : s.custom ? `${s.missing} file${s.missing === 1 ? '' : 's'} missing` : `${fmtBytes(s.left)} to download`);
-    row.append(dot, t, tag);
+    const side = el('div', 'cset-a');
+    side.append(tag);
+    row.append(dot, t, side);
     if (!s.ready && !s.custom) {
       const b = el('button', 'zb small', 'Download');
       b.type = 'button';
       b.disabled = downloading();
       b.addEventListener('click', (e) => { e.stopPropagation(); startDownload(s, b); });
-      row.append(b);
+      side.append(b);
     }
     if (s.custom) {
       const x = iconButton('bin', `Remove ${s.name}`, 'zb zib small');
@@ -208,7 +218,7 @@ function renderSets() {
         await api('/api/create/sets/delete', { id: s.id });
         await load();
       });
-      row.append(x);
+      side.append(x);
     }
     const choose = () => {
       ui.chosen[ui.kind] = s.id;
@@ -233,10 +243,10 @@ function renderSets() {
   renderGo();
 }
 
-async function startDownload(s, btn) {
+async function startDownload(s, btn, edit = false) {
   btn.disabled = true;
   try {
-    ui.download = await api('/api/create/download', { set: s.id });
+    ui.download = await api('/api/create/download', { set: s.id, edit });
     renderDownload();
     renderSets();
     poll();
@@ -277,18 +287,42 @@ function renderDownload() {
 
 $('dlCancel').addEventListener('click', () => api('/api/create/download/cancel', {}));
 
-// ---- start image (video) ------------------------------------------------------------------------------
+// ---- start image (video) and image to change (image) ---------------------------------------------------
 
 function renderStart() {
   const s = set();
-  $('startBox').hidden = ui.kind !== 'video';
-  $('startImg').hidden = !ui.start;
-  $('startClear').hidden = !ui.start;
-  $('startHint').hidden = !!ui.start;
-  if (ui.start) $('startImg').src = ui.start.data;
-  $('startHint').textContent = s && s.needs_image
-    ? 'Start image (needed): drop a picture here, or choose one'
-    : 'Start image (optional): drop a picture here, or choose one';
+  const p = pic();
+  const video = ui.kind === 'video';
+  $('startBox').hidden = !video && !(s && s.can_edit) && !p;
+  $('startImg').hidden = !p;
+  $('startClear').hidden = !p;
+  $('startHint').hidden = !!p;
+  if (p) $('startImg').src = p.data;
+  $('startHint').textContent = video
+    ? (s && s.needs_image ? 'Start image (needed): drop an image here, or choose one'
+      : 'Start image (optional): drop an image here, or choose one')
+    : 'Image to change (optional): drop an image here, or choose one';
+  $('startDrop').setAttribute('aria-label', video ? 'Start image: choose or drop an image' : 'Image to change: choose or drop an image');
+  // editing needs one more file (the vision projector)
+  const need = $('editNeed');
+  need.replaceChildren();
+  need.hidden = true;
+  if (!video && p && s) {
+    if (!s.can_edit) {
+      need.append(el('span', 'zq small', 'This model set cannot edit images. Choose a Qwen-Image set.'));
+      need.hidden = false;
+    } else if (s.ready && !s.edit_ready) {
+      need.append(el('span', 'zq small', `Editing needs one more file: ${fmtBytes(s.edit_left)}.`
+        + (downloading() ? ' You can download it when the current download ends.' : '')));
+      const b = el('button', 'zb small', 'Download');
+      b.type = 'button';
+      b.disabled = downloading();
+      b.addEventListener('click', () => startDownload(s, b, true));
+      need.append(b);
+      need.hidden = false;
+    }
+  }
+  promptHint();
   renderGo();
 }
 
@@ -309,7 +343,8 @@ function readImage(blob) {
 
 async function setStart(blob) {
   try {
-    ui.start = await readImage(blob);
+    const img = await readImage(blob);
+    if (ui.kind === 'video') ui.start = img; else ui.edit = img;
     showErr('genErr', '');
   } catch (e) { showErr('genErr', e.message); }
   renderSizes();
@@ -320,7 +355,11 @@ $('startPick').addEventListener('click', () => $('startFile').click());
 $('startDrop').addEventListener('click', () => $('startFile').click());
 $('startDrop').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('startFile').click(); } });
 $('startFile').addEventListener('change', (e) => { if (e.target.files[0]) setStart(e.target.files[0]); e.target.value = ''; });
-$('startClear').addEventListener('click', () => { ui.start = null; renderSizes(); renderStart(); });
+$('startClear').addEventListener('click', () => {
+  if (ui.kind === 'video') ui.start = null; else ui.edit = null;
+  renderSizes();
+  renderStart();
+});
 $('startDrop').addEventListener('dragover', (e) => { e.preventDefault(); $('startDrop').classList.add('over'); });
 $('startDrop').addEventListener('dragleave', () => $('startDrop').classList.remove('over'));
 $('startDrop').addEventListener('drop', (e) => {
@@ -335,11 +374,28 @@ $('startDrop').addEventListener('drop', (e) => {
 function renderGo() {
   const s = set();
   const go = $('goBtn');
-  go.textContent = ui.kind === 'video' ? 'Make video' : 'Make image';
+  const editing = ui.kind === 'image' && !!ui.edit;
+  go.textContent = ui.kind === 'video' ? 'Make video' : editing ? 'Edit image' : 'Make image';
   go.hidden = busy();
   $('cancelBtn').hidden = !busy();
-  go.disabled = !s || !s.ready || !ui.engine || !ui.engine.found || downloading()
-    || (ui.kind === 'video' && s.needs_image && !ui.start);
+  const why = goBlocked(s, editing);
+  go.disabled = !!why;
+  $('goWhy').textContent = why;
+  $('goWhy').hidden = !why || busy();
+}
+
+// why the button cannot run now, in words; '' when it can
+function goBlocked(s, editing) {
+  if (!s) return 'Choose a model set.';
+  if (!ui.engine || !ui.engine.found) return 'stable-diffusion.cpp was not found. Set its folder in Settings.';
+  if (!s.ready) {
+    if (downloading() && ui.download.set === s.id) return 'This model set is downloading.';
+    return s.custom ? 'Some files of this model set are missing.' : 'Download this model set first.';
+  }
+  if (ui.kind === 'video' && s.needs_image && !ui.start) return 'Add a start image.';
+  if (editing && !s.can_edit) return 'This model set cannot edit images.';
+  if (editing && !s.edit_ready) return 'Download the file that editing needs first.';
+  return '';
 }
 
 async function generate() {
@@ -355,6 +411,8 @@ async function generate() {
     body.frames = $('frames').value;
     body.fps = $('fps').value;
     if (ui.start) body.init_image = ui.start.data;
+  } else if (ui.edit) {
+    body.ref_image = ui.edit.data;
   }
   $('goBtn').disabled = true;
   try {
@@ -429,6 +487,7 @@ function show(item) {
   $('viewPrompt').textContent = item.prompt;
   const bits = [item.set_name, `${item.width}×${item.height}`, `${item.steps} steps`, `CFG ${item.cfg}`, `seed ${item.seed}`];
   if (item.kind === 'video') bits.push(`${item.frames} frames at ${item.fps} fps`);
+  if (item.edited) bits.push('edited from an image');
   if (item.seconds) bits.push(`made in ${fmtClock(item.seconds)}`);
   $('viewMeta').textContent = bits.filter(Boolean).join(' · ');
   const acts = $('viewActs');
@@ -440,7 +499,10 @@ function show(item) {
     acts.append(b);
     return b;
   };
-  if (item.kind === 'image') btn('Animate', () => animate(item));
+  if (item.kind === 'image') {
+    btn('Edit', () => editItem(item));
+    btn('Animate', () => animate(item));
+  }
   btn('Use settings', () => reuse(item));
   btn('Copy prompt', (b) => copyText(item.prompt, b));
   const del = btn('Delete', async (b) => {
@@ -453,6 +515,24 @@ function show(item) {
   });
   del.classList.add('right');
   renderGallery();
+}
+
+async function editItem(item) {
+  const blob = await (await fetch(media(item.file))).blob();
+  ui.kind = 'image';
+  localStorage.setItem('create-kind', ui.kind);
+  const s = set();
+  if (!s || !s.can_edit) {   // choose a set that can edit
+    const e = ui.sets.find((x) => x.kind === 'image' && x.can_edit && x.id === item.set) || ui.sets.find((x) => x.kind === 'image' && x.can_edit);
+    if (e) { ui.chosen.image = e.id; localStorage.setItem('create-sets', JSON.stringify(ui.chosen)); }
+  }
+  await setStart(blob);
+  renderKind();
+  renderSets();
+  $('prompt').value = '';
+  promptHint();
+  $('prompt').focus();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 async function animate(item) {

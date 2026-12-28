@@ -29,7 +29,7 @@ CATEGORY = {
     "llm": "text_encoders", "llm_vision": "text_encoders", "t5xxl": "text_encoders", "clip_l": "text_encoders",
     "clip_g": "text_encoders", "umt5": "text_encoders",
     "vae": "vae", "tae": "vae",
-    "clip_vision": "clip_vision",
+    "clip_vision": "clip_vision", "llm_vision": "text_encoders",
     "lora": "loras",
 }
 FOLDERS = ("checkpoints", "diffusion_models", "text_encoders", "vae", "clip_vision", "loras")
@@ -45,6 +45,9 @@ _QWEN = [
     {"slot": "vae", "repo": "Comfy-Org/Qwen-Image-2.1", "file": "vae/qwen_image_2.1_vae_bf16.safetensors",
      "size": 675509688},
 ]
+# Editing: the text encoder reads the image to change through its vision projector (the same repository's mmproj).
+_QWEN_VISION = {"slot": "llm_vision", "repo": "AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF",
+                "file": "mmproj-Qwen-Image-2.1-Turbo-Uncensored-F16.gguf", "size": 1159029984}
 _QWEN_TURBO_LORA = {"slot": "lora", "repo": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
                     "file": "omni_v0.2/chatrlabs-omni-turbo-v0.2-8step-fp32.safetensors", "size": 671150696,
                     "multiplier": 1.0}
@@ -64,16 +67,16 @@ _WAN = [
 
 PRESETS = [
     {"id": "qwen-image-fast", "name": "Qwen-Image 2.1 Uncensored · Fast", "kind": "image", "recipe": "qwen-image-21",
-     "note": "8 steps with the Turbo LoRA. Text to image.",
+     "note": "8 steps with the Turbo LoRA. Makes and edits images.",
      "links": ["https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
                "https://huggingface.co/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF"],
-     "files": _QWEN + [_QWEN_TURBO_LORA],
+     "files": _QWEN + [_QWEN_TURBO_LORA], "edit_files": [_QWEN_VISION],
      "defaults": {"steps": 8, "cfg": 1.0, "sampler": "euler", "width": 1024, "height": 1024}},
     {"id": "qwen-image-best", "name": "Qwen-Image 2.1 Uncensored · Best quality", "kind": "image",
      "recipe": "qwen-image-21",
      "note": "35 steps at CFG 5, about 8 times slower than Fast. Same files, without the LoRA.",
      "links": ["https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized"],
-     "files": list(_QWEN),
+     "files": list(_QWEN), "edit_files": [_QWEN_VISION],
      "defaults": {"steps": 35, "cfg": 5.0, "sampler": "euler", "width": 1024, "height": 1024}},
     {"id": "wan-rapid-i2v", "name": "Wan 2.2 Rapid NSFW · Image to video", "kind": "video", "recipe": "wan21-i2v",
      "note": "4 steps. Starts from an image: make one, then choose Animate.",
@@ -191,12 +194,19 @@ def delete_custom(sid: str) -> None:
 
 # ---- all sets, as the page sees them ----------------------------------------------------------------------
 
-def resolve(s: dict) -> dict:
-    """A set as the generator uses it: {recipe, slots: {slot: id}, loras: [{path, multiplier}]}."""
+def can_edit(s: dict) -> bool:
+    """Whether the set can change an image given to it (a reference image); custom image sets may try."""
+    return s.get("kind") == "image" and (bool(s.get("edit_files")) or bool(s.get("custom")))
+
+
+def resolve(s: dict, edit: bool = False) -> dict:
+    """A set as the generator uses it: {recipe, slots: {slot: id}, loras: [{path, multiplier}]}.
+
+    edit adds the files that editing needs (the vision projector)."""
     if s.get("custom"):
         return {"recipe": s["recipe"], "slots": dict(s["slots"]), "loras": list(s["loras"])}
     slots, loras = {}, []
-    for f in s["files"]:
+    for f in s["files"] + (list(s.get("edit_files") or []) if edit else []):
         if f["slot"] == "lora":
             loras.append({"path": file_id(f), "multiplier": f.get("multiplier", 1.0)})
         else:
@@ -208,11 +218,12 @@ def status(s: dict, root: Path) -> dict:
     """The set for the page, with which files are here and how much is left to download."""
     out = {k: s.get(k) for k in ("id", "name", "kind", "recipe", "note", "links", "defaults", "needs_image")}
     out["custom"] = bool(s.get("custom"))
+    out["can_edit"] = can_edit(s)
     if s.get("custom"):
         ids = list(s["slots"].values()) + [l["path"] for l in s["loras"]]
         missing = [i for i in ids if not present(root, i)]
         out.update(files=[{"id": i, "here": i not in missing} for i in ids], missing=len(missing), left=0,
-                   ready=not missing, slots=s["slots"], loras=s["loras"])
+                   ready=not missing, slots=s["slots"], loras=s["loras"], edit_left=0, edit_ready=not missing)
         return out
     files, left = [], 0
     for f in s["files"]:
@@ -220,7 +231,11 @@ def status(s: dict, root: Path) -> dict:
         files.append({"id": file_id(f), "repo": f["repo"], "file": f["file"], "size": f.get("size"), "here": here})
         if not here:
             left += f.get("size") or 0
-    out.update(files=files, missing=sum(not f["here"] for f in files), left=left, ready=all(f["here"] for f in files))
+    ready = all(f["here"] for f in files)
+    edit_left = sum(f.get("size") or 0 for f in s.get("edit_files") or []
+                    if not present(root, file_id(f), f.get("size")))
+    out.update(files=files, missing=sum(not f["here"] for f in files), left=left, ready=ready,
+               edit_left=edit_left, edit_ready=out["can_edit"] and ready and not edit_left)
     return out
 
 

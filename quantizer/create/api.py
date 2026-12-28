@@ -116,8 +116,8 @@ def _post(app: CreateApp, h, path: str, body: dict):
         status = sets.status(s, app.model_dir(st))
         if not status["ready"]:
             return h._error("This model set is missing files. Download them first.")
-        if app.fetch.state == "downloading":
-            return h._error("Wait for the download to finish.")
+        if body.get("ref_image") and status["can_edit"] and not status["edit_ready"]:
+            return h._error(f"Editing needs one more file ({status['edit_left'] / 1e9:.1f} GB). Download it first.")
         return h._json(app.gen.start(s, body, st, str(app.model_dir(st)), app.out_dir(st)))
     if path == "/api/create/cancel":
         app.gen.cancel()
@@ -126,7 +126,7 @@ def _post(app: CreateApp, h, path: str, body: dict):
         s = sets.get(str(body.get("set") or ""))
         if not s:
             return h._error("Choose a model set.")
-        return h._json(app.fetch.start(s, app.model_dir(st), st.get("hf_token") or None))
+        return h._json(app.fetch.start(s, app.model_dir(st), st.get("hf_token") or None, edit=bool(body.get("edit"))))
     if path == "/api/create/download/cancel":
         app.fetch.cancel()
         return h._json({"ok": True})

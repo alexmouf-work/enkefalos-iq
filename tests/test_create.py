@@ -28,9 +28,9 @@ system.LOG_FILE = system.SETTINGS_DIR / "quantizer.log"
 PNG = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
 
 
-def put_files(root: Path, s: dict) -> None:
+def put_files(root: Path, s: dict, key: str = "files") -> None:
     """Make the files of a built-in set, with their real sizes (sparse, so no disk is used)."""
-    for f in s["files"]:
+    for f in s[key]:
         p = root / sets.file_id(f)
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("wb") as h:
@@ -105,6 +105,40 @@ class Driver(unittest.TestCase):
                 self.assertFalse(engine.missing_driver(cuda / exe))
                 self.assertEqual(engine.stop_reason(cuda / exe, 3221225781, []), engine.NO_DLL)
             self.assertIn("exit code 1", engine.stop_reason(cpu / exe, 1, []))
+
+
+class Editing(unittest.TestCase):
+    def test_edit_request_adds_the_reference_and_the_vision_projector(self):
+        fast = sets.get("qwen-image-fast")
+        self.assertTrue(sets.can_edit(fast))
+        self.assertFalse(sets.can_edit(sets.get("wan-rapid-i2v")))
+        self.assertNotIn("llm_vision", sets.resolve(fast)["slots"])
+        self.assertEqual(sets.resolve(fast, edit=True)["slots"]["llm_vision"],
+                         "text_encoders/mmproj-Qwen-Image-2.1-Turbo-Uncensored-F16.gguf")
+        ep, body, keep = work.build_request(fast, {"prompt": "make it night", "ref_image": PNG})
+        self.assertEqual(ep, "/sdcpp/v1/img_gen")
+        self.assertEqual(body["ref_images"], [PNG])
+        self.assertIn("llm_vision", body["model"]["models"])
+        self.assertTrue(keep["edited"])
+        ep, body, keep = work.build_request(fast, {"prompt": "a fox"})
+        self.assertNotIn("ref_images", body)
+        self.assertNotIn("llm_vision", body["model"]["models"])
+        with self.assertRaises(work.GenerateError):
+            work.build_request(fast, {"prompt": "x", "ref_image": "data:image/gif;base64,R0lG"})
+
+    def test_status_counts_the_editing_file_apart(self):
+        fast = sets.get("qwen-image-fast")
+        with tempfile.TemporaryDirectory() as d:
+            put_files(Path(d), fast)
+            st = sets.status(fast, Path(d))
+            self.assertTrue(st["ready"])
+            self.assertTrue(st["can_edit"])
+            self.assertFalse(st["edit_ready"])
+            self.assertEqual(st["edit_left"], 1159029984)
+            put_files(Path(d), fast, "edit_files")
+            st = sets.status(fast, Path(d))
+            self.assertTrue(st["edit_ready"])
+            self.assertEqual(st["edit_left"], 0)
 
 
 class Requests(unittest.TestCase):
@@ -310,6 +344,30 @@ class CreateTest(unittest.TestCase):
         self.assertTrue(st["qwen-image-best"]["ready"])   # shares the Fast set's files
         r = self.post("/api/create/generate", {"set": "nope", "prompt": "x"})
         self.assertEqual(r["status"], 400)
+
+    def test_10_edit_an_image_and_generate_while_another_set_downloads(self):
+        st = {x["id"]: x for x in self.get("/api/create/state")["sets"]}
+        self.assertFalse(st["qwen-image-fast"]["edit_ready"])
+        r = self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "make it night", "ref_image": PNG})
+        self.assertEqual(r["status"], 400)
+        self.assertIn("1.2 GB", r["error"])
+        put_files(self.models, sets.get("qwen-image-fast"), "edit_files")
+        self.assertTrue({x["id"]: x for x in self.get("/api/create/state")["sets"]}["qwen-image-fast"]["edit_ready"])
+        fetcher = self.app.fetch
+        fetcher.state, fetcher.set_id = "downloading", "wan-rapid-i2v"   # a download of another set is running
+        try:
+            r = self.post("/api/create/generate", {"set": "qwen-image-fast", "prompt": "make it night",
+                                                   "ref_image": PNG})
+            self.assertNotIn("status", r, r)
+            g = self.wait()
+        finally:
+            fetcher.state, fetcher.set_id = "idle", None
+        self.assertEqual(g["state"], "done", g)
+        self.assertTrue(g["result"]["edited"])
+        sent = self.requests()[-1]["body"]
+        self.assertEqual(sent["ref_images"], [PNG])
+        self.assertEqual(sent["model"]["models"]["llm_vision"],
+                         "text_encoders/mmproj-Qwen-Image-2.1-Turbo-Uncensored-F16.gguf")
 
 
 if __name__ == "__main__":

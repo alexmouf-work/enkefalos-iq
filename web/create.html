@@ -67,9 +67,9 @@
           <div class="zcard pad">
             <textarea class="zin prompt" id="prompt" rows="5" spellcheck="true" placeholder="Describe the picture"></textarea>
             <div class="start" id="startBox" hidden>
-              <div class="start-img" id="startDrop" tabindex="0" role="button" aria-label="Start image: choose or drop a picture">
+              <div class="start-img" id="startDrop" tabindex="0" role="button" aria-label="Start image: choose or drop an image">
                 <img id="startImg" alt="" hidden>
-                <span class="zq" id="startHint">Start image: drop a picture here, or choose one</span>
+                <span class="zq" id="startHint">Start image: drop an image here, or choose one</span>
               </div>
               <div class="start-b">
                 <button class="zb small" type="button" id="startPick">Choose…</button>
@@ -77,6 +77,7 @@
               </div>
               <input type="file" id="startFile" accept="image/png,image/jpeg,image/webp" hidden>
             </div>
+            <div class="edit-need" id="editNeed" hidden></div>
             <details class="neg">
               <summary>Negative prompt</summary>
               <textarea class="zin" id="negative" rows="2" spellcheck="false" placeholder="What to leave out (used when CFG is above 1)"></textarea>
@@ -99,6 +100,7 @@
 
         <div class="go-row cr-go">
           <p class="err" id="genErr" role="alert" hidden></p>
+          <p class="zq small go-why" id="goWhy" hidden></p>
           <button class="zb" type="button" id="cancelBtn" hidden>Cancel</button>
           <button class="zb zbig zgo" type="button" id="goBtn">Generate</button>
         </div>

@@ -49,14 +49,15 @@ class Fetch:
                     "done": self.done, "rate": self.rate, "left": left,
                     "file": next((i["file"] for i in self.items if not i.get("finished")), None)}
 
-    def start(self, s: dict, root: Path, token: str | None) -> dict:
+    def start(self, s: dict, root: Path, token: str | None, edit: bool = False) -> dict:
+        """Download the set's missing files; edit adds the files that editing needs."""
         if s.get("custom"):
             raise FetchError("A custom set uses files already on this computer.")
         with self.lock:
             if self.state == "downloading":
                 raise FetchError("A download is running. Wait for it, or cancel it.")
             todo = []
-            for f in s["files"]:
+            for f in s["files"] + (list(s.get("edit_files") or []) if edit else []):
                 fid = sets.file_id(f)
                 if not sets.present(root, fid, f.get("size")):
                     folder = root / sets.CATEGORY[f["slot"]]

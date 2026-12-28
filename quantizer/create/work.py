@@ -40,15 +40,15 @@ def _num(v, lo, hi, kind=int, default=None):
     return max(lo, min(hi, x))
 
 
-def _image_data(v) -> str | None:
+def _image_data(v, what: str = "start image") -> str | None:
     """A data URL or plain base64 PNG/JPEG/WebP, as sd-server accepts it."""
     if not v:
         return None
     if not isinstance(v, str) or len(v) > 40_000_000:
-        raise GenerateError("The start image is too large.")
+        raise GenerateError(f"The {what} is too large.")
     if v.startswith("data:"):
         if not re.match(r"^data:image/(png|jpeg|webp);base64,", v):
-            raise GenerateError("The start image must be a PNG, JPEG or WebP picture.")
+            raise GenerateError(f"The {what} must be a PNG, JPEG or WebP image.")
     return v
 
 
@@ -79,7 +79,10 @@ def build_request(s: dict, req: dict) -> tuple[str, dict, dict]:
         sample["sample_method"] = d["sampler"]
     if d.get("flow_shift") is not None:
         sample["flow_shift"] = d["flow_shift"]
-    r = sets.resolve(s)
+    ref = _image_data(req.get("ref_image"), "image to change") if kind == "image" else None
+    if ref and not sets.can_edit(s):
+        raise GenerateError("This model set cannot edit images. Choose a Qwen-Image set.")
+    r = sets.resolve(s, edit=bool(ref))
     body = {"prompt": prompt, "negative_prompt": negative, "width": width, "height": height, "seed": seed,
             "sample_params": sample, "lora": [{"path": lora_id(l["path"]), "multiplier": l["multiplier"]} for l in r["loras"]],
             "model": {"recipe": r["recipe"], "models": r["slots"]}, "preview": "proj", "preview_interval": 1}
@@ -94,6 +97,9 @@ def build_request(s: dict, req: dict) -> tuple[str, dict, dict]:
         body.update(video_frames=frames, fps=fps, init_image=image, output_format="webm", output_compression=90)
         keep.update(frames=frames, fps=fps, from_image=bool(image))
         return "/sdcpp/v1/vid_gen", body, keep
+    if ref:
+        body["ref_images"] = [ref]
+        keep["edited"] = True
     body.update(batch_count=1, output_format="png", embed_image_metadata=True)
     return "/sdcpp/v1/img_gen", body, keep
 

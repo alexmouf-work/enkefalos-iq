@@ -144,6 +144,10 @@ class H(BaseHTTPRequestHandler):
             for slot, fid in (model.get("models") or {}).items():
                 if not (ROOT / fid).is_file():
                     return self._json({"error": f"unknown file for {slot}: {fid}", "code": "invalid_model_config"}, 400)
+            slots = model.get("models") or {}
+            # as sd-server with a GGUF text encoder: reference images need its vision projector
+            if body.get("ref_images") and str(slots.get("llm", "")).endswith(".gguf") and "llm_vision" not in slots:
+                return self._json({"error": "reference images need vision weights (llm_vision)"}, 400)
             with LOCK:
                 jid = f"job_{len(JOBS) + 1:04d}"
                 job = {"id": jid, "kind": p.rsplit("/", 1)[-1], "status": "queued", "created": int(time.time() * 1000),

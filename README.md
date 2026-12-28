@@ -220,17 +220,18 @@ What a pause keeps:
 
 ## Create
 
-The Create page makes images, and videos that start from an image. Choose **Image** or **Video** at the top.
+The Create page makes images, changes images that you give it, and makes videos that start from an image. Choose **Image** or **Video** at the top.
 
 1. **Model:** choose a model set. A set is all the files that one model needs: the diffusion model, the text encoder, the VAE, and sometimes a LoRA. If files are missing, click **Download**. The app gets them from Hugging Face and puts them in the image and video models folder.
-2. **Prompt:** describe the picture, or what happens in the video. For a video, add a start image: drop a picture on the box, or click **Choose…**.
+2. **Prompt:** describe the image, or what happens in the video. For a video, add a start image: drop an image on the box, or click **Choose…**. To change an image, put it in the **Image to change** box on the Image tab, and describe the change.
 3. **Settings:** the size, the steps, the CFG and the seed. Each set fills in its own values. Leave the seed empty for a new picture each time.
-4. Click **Make image** or **Make video**. Ctrl+Enter in the prompt does the same.
+4. Click **Make image**, **Edit image** or **Make video**. Ctrl+Enter in the prompt does the same. If the button is not available, the text next to it gives the reason.
 
 The app shows each stage, the step, and a rough preview while the model draws. **Cancel** stops it at the next step.
 
 Each result goes to the gallery and to its folder (`Pictures\Enkefalos IQ` on Windows), with a `.json` file beside it that keeps the prompt and the settings. Under a result:
 
+- **Edit:** put this image in the **Image to change** box.
 - **Animate:** use this image as the start image of a video.
 - **Use settings:** put this result's prompt, size, steps, CFG and seed back in the form.
 - **Copy prompt**, and **Delete** (click twice).
@@ -245,6 +246,10 @@ Each result goes to the gallery and to its folder (`Pictures\Enkefalos IQ` on Wi
 
 - The image sets use [ChatR Labs' uncensored Qwen-Image 2.1](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized) (Q6_K) and [AtomicChat's abliterated text encoder](https://huggingface.co/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF) (AD-Q4_K).
 - The video set uses [Phr00t's WAN 2.2 Rapid all-in-one](https://huggingface.co/Phr00t/WAN2.2-14B-Rapid-AllInOne), NSFW merge v10, as a [GGUF copy](https://huggingface.co/desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10) (Q4_K_M). It adds the UMT5 text encoder, CLIP vision and the Wan 2.1 VAE.
+
+**Editing images.** The Qwen-Image sets edit images too. Editing needs one more file, the text encoder's vision projector (1.2 GB, from the same AtomicChat repository). The app asks you to download it the first time that you edit. The result keeps the size of the image you give, unless you choose another size.
+
+You can make an image with one set while another set downloads.
 
 These models are uncensored. Do not make sexual images of minors, or intimate images of real people without their consent. In the UK, both are crimes.
 
