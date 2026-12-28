@@ -89,8 +89,8 @@
           <h2>Settings</h2>
           <div class="zcard pad grid">
             <label class="f"><span>Size</span><select class="zin" id="size"></select></label>
-            <label class="f"><span>Steps</span><input class="zin num" id="steps" type="number" min="1" max="150" step="1"></label>
-            <label class="f"><span>CFG</span><input class="zin num" id="cfg" type="number" min="0" max="30" step="0.5"></label>
+            <label class="f"><span>Steps <span class="f-note">(sampling steps: each step refines the image; more steps take longer)</span></span><input class="zin num" id="steps" type="number" min="1" max="150" step="1"></label>
+            <label class="f"><span>CFG <span class="f-note">(guidance scale: how closely the image follows the prompt; at 1 the negative prompt has no effect)</span></span><input class="zin num" id="cfg" type="number" min="0" max="30" step="0.5"></label>
             <label class="f"><span>Seed</span><span class="field-row"><input class="zin num" id="seed" type="number" min="-1" step="1" placeholder="Random">
               <button class="zb small" type="button" id="seedRand" title="A new random seed each time">Random</button></span></label>
             <label class="f vid"><span>Length</span><select class="zin" id="frames"></select></label>
