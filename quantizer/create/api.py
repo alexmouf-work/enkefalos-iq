@@ -68,7 +68,7 @@ class CreateApp:
             "improve": self.improve_snapshot(),
             "model_dir": str(root), "out_dir": str(self.out_dir(st)), "folders": list(sets.FOLDERS),
             "vram": system.total_vram(), "ram": system.total_ram(),
-            "settings": {k: st.get(k, "") for k in ("sd_bin", "sd_args", "create_dir", "create_out")},
+            "settings": {k: st.get(k, "") for k in ("sd_bin", "sd_args", "create_dir", "create_out", "create_mp4")},
         }
 
     def catalog(self) -> dict:

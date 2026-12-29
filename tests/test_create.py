@@ -110,6 +110,44 @@ class FFmpegDownload(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def webm_with_sound(path: Path) -> bool:
+    """A real one-second WebM (VP9 and Opus), made with this machine's FFmpeg, if it has one."""
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return False
+    import subprocess
+    r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc=size=96x64:rate=8:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                        "-c:v", "libvpx-vp9", "-c:a", "libopus", "-f", "webm", str(path)], capture_output=True)
+    return r.returncode == 0 and path.is_file()
+
+
+class Convert(unittest.TestCase):
+    def test_webm_to_mp4_with_h264_and_aac(self):
+        from quantizer.create import convert
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            src = tmp / "clip.webm"
+            if not webm_with_sound(src):
+                self.skipTest("no FFmpeg with VP9 and Opus here")
+            out = convert.to_mp4(src, shutil.which("ffmpeg"))
+            self.assertEqual(out, tmp / "clip.mp4")
+            import subprocess
+            info = subprocess.run([shutil.which("ffmpeg"), "-hide_banner", "-i", str(out)], capture_output=True,
+                                  text=True).stderr
+            self.assertIn("Video: h264", info)
+            self.assertIn("Audio: aac", info)
+            self.assertIn("yuv420p", info)
+            self.assertFalse((tmp / "clip.mp4.part").exists())
+            bad = tmp / "bad.webm"
+            bad.write_bytes(b"not a video")
+            with self.assertRaises(convert.ConvertError):
+                convert.to_mp4(bad, shutil.which("ffmpeg"))
+            self.assertFalse((tmp / "bad.mp4").exists())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class Sets(unittest.TestCase):
     def test_presets_resolve_to_sd_server_ids(self):
         fast = sets.get("qwen-image-fast")
@@ -289,7 +327,7 @@ class CreateTest(unittest.TestCase):
         cls.out = cls.tmp / "out"
         bin_dir = fakes.fake_sd_bin(cls.tmp / "sdbin")
         system.save_settings({"sd_bin": str(bin_dir), "create_dir": str(cls.models), "create_out": str(cls.out),
-                              "model": ""})
+                              "model": "", "create_mp4": "0"})   # tests that convert turn it on
         cls.llama_bin = fakes.fake_bin(cls.tmp / "llama")
         cls.chat_model = cls.tmp / "chat" / "fake-chat.gguf"
         cls.chat_model.parent.mkdir(parents=True)
@@ -651,6 +689,58 @@ class CreateTest(unittest.TestCase):
             server.close()
             own.unlink(missing_ok=True)
             self.httpd.RequestHandlerClass.state.create.engine.stop()
+
+    def test_16_videos_become_mp4(self):
+        from unittest import mock
+        from quantizer.create import ffmpeg
+        put_files(self.models, sets.get("wan-rapid-i2v"))
+        system.save_settings({"create_mp4": "1"})
+        try:
+            # 1. FFmpeg is missing: the app downloads it first (here a script that writes a stand-in MP4)
+            program = b'#!/bin/sh\nfor a; do last="$a"; done\nprintf FAKEMP4 > "$last"\n'
+            data, src = ffmpeg_zip(program)
+            server = RangeServer(data)
+            src["url"] = server.url
+            own = ffmpeg.own_path()
+            try:
+                with mock.patch.object(ffmpeg.shutil, "which", return_value=None), \
+                        mock.patch.dict(ffmpeg.SOURCE, src):
+                    self.post("/api/create/generate", {"set": "wan-rapid-i2v", "prompt": "a fox runs",
+                                                       "init_image": PNG, "frames": 5})
+                    g = self.wait()
+            finally:
+                server.close()
+            self.assertEqual(g["state"], "done", g)
+            self.assertTrue(g["result"]["file"].endswith(".mp4"), g["result"])
+            self.assertEqual((self.out / g["result"]["file"]).read_bytes(), b"FAKEMP4")
+            self.assertFalse((self.out / g["result"]["file"].replace(".mp4", ".webm")).exists())
+            saved = json.loads((self.out / g["result"]["file"].replace(".mp4", ".json")).read_text())
+            self.assertEqual(saved["file"], g["result"]["file"])
+            self.assertIn(g["result"]["file"], [i["file"] for i in self.get("/api/create/gallery")["items"]])
+            # 2. FFmpeg fails (the stand-in now exits 1): the WebM stays, with a note
+            own.write_bytes(b"#!/bin/sh\necho 'Invalid data found when processing input' >&2\nexit 1\n")
+            own.chmod(0o755)
+            with mock.patch.dict(ffmpeg.SOURCE, {"size": own.stat().st_size}):
+                self.post("/api/create/generate", {"set": "wan-rapid-i2v", "prompt": "a fox runs",
+                                                   "init_image": PNG, "frames": 5})
+                g = self.wait()
+            self.assertEqual(g["state"], "done", g)
+            self.assertTrue(g["result"]["file"].endswith(".webm"))
+            self.assertIn("Kept as WebM (FFmpeg failed: Invalid data", g["result"]["note"])
+            own.unlink()
+            # 3. a real conversion with this machine's FFmpeg (the fake engine sends a real WebM for "real video")
+            if shutil.which("ffmpeg"):
+                self.post("/api/create/generate", {"set": "wan-rapid-i2v", "prompt": "real video of a fox",
+                                                   "init_image": PNG, "frames": 5})
+                g = self.wait()
+                self.assertEqual(g["state"], "done", g)
+                self.assertTrue(g["result"]["file"].endswith(".mp4"), g["result"])
+                self.assertNotIn("note", g["result"])
+                head = (self.out / g["result"]["file"]).read_bytes()[:64]
+                self.assertIn(b"ftyp", head)
+        finally:
+            ffmpeg.own_path().unlink(missing_ok=True)
+            system.save_settings({"create_mp4": "0"})
 
     def test_14_prompt_cleaning(self):
         from quantizer.create import improve

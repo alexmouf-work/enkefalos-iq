@@ -105,7 +105,14 @@ def run(job: dict, body: dict) -> None:
             job.update(status="failed", completed=int(time.time() * 1000),
                        error={"code": "generation_failed", "message": "video output format 'webm' requires FFmpeg"})
             return
-    if job["kind"] == "vid_gen":
+    if job["kind"] == "vid_gen" and "real video" in prompt and shutil.which("ffmpeg"):
+        import subprocess   # a real WebM, for tests of the MP4 conversion
+        clip = subprocess.run([shutil.which("ffmpeg"), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                               "testsrc=size=96x64:rate=8:duration=1", "-c:v", "libvpx-vp9", "-f", "webm", "pipe:1"],
+                              capture_output=True).stdout
+        job["result"] = {"output_format": "webm", "mime_type": "video/webm", "fps": 8, "frame_count": 8,
+                         "b64_json": base64.b64encode(clip).decode()}
+    elif job["kind"] == "vid_gen":
         job["result"] = {"output_format": "webm", "mime_type": "video/webm", "fps": body.get("fps", 16),
                          "frame_count": body.get("video_frames", 33),
                          "b64_json": base64.b64encode(b"\x1aE\xdf\xa3FAKEWEBM" + (b"+OPUS" if sound else b"") + prompt.encode()).decode()}

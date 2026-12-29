@@ -30,7 +30,7 @@ const STAGES = {
   waiting: 'Waiting for the engine', preparing: 'Loading the model', conditioning: 'Encoding the prompt',
   sampling: 'Sampling', vae_encode: 'Encoding the image (VAE)', vae_decode: 'Decoding with the VAE',
   audio_decode: 'Decoding the audio', upscaling: 'Upscaling', adetailer: 'Fixing details (ADetailer)',
-  encoding: 'Saving the file', downloading: 'Downloading',
+  encoding: 'Saving the file', downloading: 'Downloading', converting: 'Converting to MP4',
 };
 const DETAILS = {
   negative_prompt: 'Encoding the negative prompt', image_condition: 'Encoding the image',
@@ -42,6 +42,7 @@ function stageName(g) {
   const p = g.progress || {};
   if (p.stage === 'conditioning' && DETAILS[p.detail]) return DETAILS[p.detail];
   if (p.stage === 'encoding') return g.kind === 'video' ? 'Encoding the video file' : 'Saving the image';
+  if (p.stage === 'downloading' && p.detail === 'ffmpeg') return 'Downloading FFmpeg (for MP4)';
   let name = STAGES[p.stage] || (p.stage ? p.stage.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : 'Working');
   if (p.stage === 'sampling' && (p.detail === 'high_noise' || p.detail === 'low_noise')) name += ` (${DETAILS[p.detail]})`;
   return name;
@@ -50,7 +51,9 @@ function stageName(g) {
 // the measured numbers for this stage: [text, fraction for the bar or null]
 function stageDetail(g) {
   const p = g.progress || {};
+  if (g.stopping && ['converting', 'downloading'].includes(p.stage)) return ['The video is saved. The app keeps it as WebM.', null];
   if (g.stopping) return ['If the engine has not stopped within 5 seconds, the app ends it.', null];
+  if (p.stage === 'converting') return ['The video is saved as WebM. FFmpeg is writing the MP4 (H.264 video, AAC sound).', null];
   if (p.unit === 'steps' && p.total) {
     let t = `Step ${p.completed || 0} of ${p.total}`;
     if (p.completed > 0 && p.stage_elapsed_ms) {
@@ -644,6 +647,7 @@ function metaText(item) {
   const bits = [item.set_name, `${item.width}×${item.height}`, `${item.steps} steps`, `CFG ${item.cfg}`, `seed ${item.seed}`];
   if (item.kind === 'video') bits.push(`${item.frames} frames at ${item.fps} fps`);
   if (item.kind === 'video' && item.sound) bits.push('with sound');
+  if (item.note) bits.push(item.note);
   if (item.edited) bits.push('edited from an image');
   if (item.seconds) bits.push(`made in ${fmtClock(item.seconds)}`);
   return bits.filter(Boolean).join(' · ');
@@ -872,6 +876,7 @@ function openSettings() {
   $('sCreateOut').placeholder = ui.dirs ? ui.dirs.out : '';
   $('sSdArgs').value = s.sd_args || '';
   $('sSdBin').value = s.sd_bin || '';
+  $('sMp4').checked = s.create_mp4 !== '0';
   const st = $('sSdStatus');
   st.className = 'status ' + (ui.engine && ui.engine.found ? 'ok' : 'no');
   st.textContent = ui.engine && ui.engine.found ? `Found: ${ui.engine.found}` : 'sd-server not found';
@@ -889,7 +894,7 @@ document.querySelectorAll('[data-pick-into]').forEach((b) => b.addEventListener(
 $('saveSettings').addEventListener('click', async () => {
   await api('/api/settings', {
     create_dir: $('sCreateDir').value.trim(), create_out: $('sCreateOut').value.trim(),
-    sd_args: $('sSdArgs').value.trim(), sd_bin: $('sSdBin').value.trim(),
+    sd_args: $('sSdArgs').value.trim(), sd_bin: $('sSdBin').value.trim(), create_mp4: $('sMp4').checked ? '1' : '0',
   });
   $('veil').hidden = true;
   await load();

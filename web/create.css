@@ -132,3 +132,6 @@ select.zin { min-height: 40px; }
 
 /* ---- Sound switch (video sets with an audio VAE) ---- */
 .snd-check { min-height: 40px; }
+
+.mp4-check { margin-top: 8px; align-items: flex-start; }
+.mp4-check input { margin-top: 3px; }

@@ -85,6 +85,10 @@ jobs:
           $probe = & $ff -hide_banner -i ffmpeg-check/sound.webm 2>&1 | Out-String
           if ($probe -notmatch 'Audio: opus' -or $probe -notmatch 'Video: vp9') { throw "The WebM lacks VP9 video or Opus sound: $probe" }
           Write-Host "PASS: FFmpeg downloads and writes WebM with VP9 video and Opus sound"
+          python -c "from pathlib import Path; from quantizer.create import convert; print('converted', convert.to_mp4(Path('ffmpeg-check/sound.webm'), 'ffmpeg-check/ffmpeg.exe'))"
+          $probe = & $ff -hide_banner -i ffmpeg-check/sound.mp4 2>&1 | Out-String
+          if ($probe -notmatch 'Video: h264' -or $probe -notmatch 'Audio: aac') { throw "The MP4 lacks H.264 video or AAC sound: $probe" }
+          Write-Host "PASS: the app converts WebM to MP4 with H.264 video and AAC sound"
           $global:LASTEXITCODE = 0
 
       - name: Get a tiny test model

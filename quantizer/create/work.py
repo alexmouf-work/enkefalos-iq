@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from .. import gpu
-from . import ffmpeg, sets
+from . import convert, ffmpeg, sets
 from .engine import Engine, EngineError, error_text
 
 log = logging.getLogger("quantizer.create")
@@ -129,6 +129,7 @@ class Generator:
         self.stage_started = 0.0
         self.io: dict | None = None     # {read, total, rate}: model file bytes the engine read during this job
         self.last_answer = 0.0
+        self.converting = False     # the video is saved and FFmpeg is making its MP4
 
     def busy(self) -> bool:
         return self.state in ("starting", "running")
@@ -171,6 +172,8 @@ class Generator:
         self.cancelled.set()
         with self.lock:
             self.stopping = True
+            if self.converting:     # the engine has finished: stop only FFmpeg, and keep the WebM
+                return
         jid = self.job_id
         if jid and self.engine.running():
             try:
@@ -192,6 +195,38 @@ class Generator:
             with self.lock:
                 self.unloaded = True
             self.engine.abort()
+
+    def _to_mp4(self, item: dict, out_dir: Path) -> dict:
+        """Replace the saved WebM with its MP4, getting FFmpeg first if needed; on failure keep the WebM, with a note."""
+        src = out_dir / item["file"]
+        with self.lock:
+            self.converting = True
+        try:
+            ff = ffmpeg.find()
+            if not ff:
+                total = ffmpeg.SOURCE["packed"]
+                with self.lock:
+                    self.progress = {"stage": "downloading", "detail": "ffmpeg", "completed": 0, "total": total,
+                                     "unit": "bytes"}
+                    self.stage_started = time.monotonic()
+
+                def got(n: int) -> None:
+                    with self.lock:
+                        self.progress = dict(self.progress, completed=n)
+                ff = str(ffmpeg.download(ffmpeg.own_path(), on_bytes=got, cancelled=self.cancelled))
+            self._stage("converting")
+            mp4 = convert.to_mp4(src, ff, self.cancelled)
+            src.unlink(missing_ok=True)
+            item = dict(item, file=mp4.name)
+        except Exception as e:  # FFmpeg missing, a failed download or encode, or Stop
+            why = "stopped" if self.cancelled.is_set() else str(e).rstrip(".")
+            log.info("kept the WebM: %s", why)
+            item = dict(item, note=f"Kept as WebM ({why}).")
+        finally:
+            with self.lock:
+                self.converting = False
+        _write_item(out_dir, item)
+        return item
 
     def _stage(self, stage: str) -> None:
         with self.lock:
@@ -231,6 +266,8 @@ class Generator:
             if st != "completed":
                 raise GenerateError(error_text(job) or "The generation failed.")
             item = save(job, keep, out_dir)
+            if item["kind"] == "video" and item["file"].endswith(".webm") and settings.get("create_mp4", "1") != "0":
+                item = self._to_mp4(item, out_dir)
             with self.lock:
                 self.state, self.result = "done", item
         except _Cancelled:
@@ -335,8 +372,13 @@ def save(job: dict, keep: dict, out_dir: Path) -> dict:
     (out_dir / name).write_bytes(base64.b64decode(b64))
     ms = (job.get("completed") or 0) - (job.get("started") or 0)
     item = dict(keep, file=name, created=time.time(), seconds=round(ms / 1000, 1) if ms > 0 else None)
-    (out_dir / (Path(name).stem + ".json")).write_text(json.dumps(item, indent=2), encoding="utf-8")
+    _write_item(out_dir, item)
     return item
+
+
+def _write_item(out_dir: Path, item: dict) -> None:
+    """The settings beside the file, under the same name (stamp.json)."""
+    (out_dir / (Path(item["file"]).stem + ".json")).write_text(json.dumps(item, indent=2), encoding="utf-8")
 
 
 def gallery(out_dir: Path, limit: int = 300) -> list[dict]:
